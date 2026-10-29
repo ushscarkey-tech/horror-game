@@ -9,6 +9,7 @@ const KEY = 'gmg_quality';
 export function getQuality() {
   try { const q = localStorage.getItem(KEY); if (q === 'high' || q === 'low') return q; } catch {}
   // 처음에는 화면이 크거나 모바일 GPU로 보이면 낮음
+  try { if (matchMedia('(pointer: coarse)').matches) return 'low'; } catch {}
   return (window.devicePixelRatio || 1) > 2.5 ? 'low' : 'high';
 }
 export function setQuality(q) { try { localStorage.setItem(KEY, q); } catch {} }

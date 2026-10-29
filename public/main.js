@@ -31,6 +31,12 @@ function startBackdrop() {
 }
 function stopBackdrop() { if (backdrop) { backdrop.dispose(); backdrop = null; } }
 
+import('./touch.js').then(({ IS_TOUCH }) => {
+  if (!IS_TOUCH) return;
+  document.body.classList.add('touch-device');
+  const el = $('clickToPlay'); el.dataset.i18n = 'tapToPlay'; el.textContent = t('tapToPlay');
+  $('helpTip').classList.add('hidden');
+});
 applyStatic();
 if (DEBUG) ui.show('debug');
 
@@ -42,7 +48,7 @@ let practice = false;     // 혼자 연습하기 진행 중
 let practicePending = false;
 const openHelp = (tab) => {
   const wasGame = game && !game.over && !story;
-  manual.open(tab, () => { if (wasGame && game && !game.over) ui.show('menu'); });
+  manual.open(tab, () => { if (wasGame && game && !game.over && !game.touch) ui.show('menu'); });
 };
 $('helpBtn').onclick = () => { audio.init(); openHelp('goal'); };
 $('lobbyHelp').onclick = () => openHelp('goal');

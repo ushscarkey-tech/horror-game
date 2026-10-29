@@ -7,6 +7,7 @@ import { createWorld } from './world.js';
 import { makeRenderer, View, getQuality } from './post.js';
 import { SHOTS, shotCamera, TOUR_LABELS } from './cinema.js';
 import { Minimap } from './minimap.js';
+import { IS_TOUCH, TouchControls } from './touch.js';
 import { setVar } from './i18n.js';
 import { ui } from './ui.js';
 import { t } from './i18n.js';
@@ -48,6 +49,7 @@ export class Game {
     this.initRenderer();
     this.buildWorld();
     this.minimap = new Minimap(this);
+    if (IS_TOUCH) this.touchCtl = new TouchControls(this);
     this.buildTourLabels();
     this.bindInput();
     ui.buildTools();
@@ -187,23 +189,53 @@ export class Game {
     window.addEventListener('blur', this._blur);
   }
 
+  // 조작 가능 상태: PC는 포인터 잠금, 모바일은 터치 조작이 켜져 있을 때
+  get active() {
+    return this.touchActive || document.pointerLockElement === this.canvas;
+  }
+
   lock() {
     this.audio.init();
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (this.touch) {
+      // 모바일: 포인터 잠금 대신 터치 조작을 켠다(가능하면 전체 화면, 가로 고정)
+      this.touchActive = true;
+      ui.hide('clickToPlay'); ui.hide('menu');
+      const el = document.documentElement;
+      try {
+        const p = el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : null;
+        if (p && p.then) p.then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch {} }).catch(() => {});
+      } catch {}
+      return;
+    }
     const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
     if (p && p.catch) p.catch(() => {});
+  }
+
+  // 모바일 메뉴 버튼: 터치 조작을 멈추고 메뉴를 연다
+  pause() {
+    this.touchActive = false;
+    this.keys.clear();
+    this.releaseHold();
+    if (this.joy) { this.joy.x = 0; this.joy.z = 0; }
+    if (!this.over && !this.disposed) ui.show('menu');
   }
 
   onKey(e, down) {
     if (this.over || this.disposed) return;
     if (e.target && e.target.tagName === 'INPUT' && e.target.offsetParent !== null) return;
     const code = e.code;
-    const locked = document.pointerLockElement === this.canvas;
     if (code === 'Tab' || code === 'Space') e.preventDefault();
-    if (!locked) return;
-    if (ui.visible('clueBox') && down) { ui.hide('clueBox'); if (code !== 'KeyE') return; }
-    if (down) {
-      if (e.repeat) return;
+    if (!this.active) return;
+    if (down && e.repeat) return;
+    if (down) this.keyDown(code); else this.keyUp(code);
+  }
+
+  // 키보드와 터치 버튼이 같이 쓰는 동작
+  keyDown(code) {
+    if (this.over || this.disposed || !this.active) return;
+    if (ui.visible('clueBox')) { ui.hide('clueBox'); if (code !== 'KeyE') return; }
+    {
       this.keys.add(code);
       const H = this.me.role === 'human';
       // 숨어 있을 때: E나 이동 키로 나온다
@@ -221,10 +253,11 @@ export class Game {
       else if (code === 'KeyR' && H && this.me.jailed) this.net.send({ t: 'interact', kind: 'signal', phase: 'start' });
       else if (code === 'Tab' && H && this.me.jailed) this.cycleSpectate();
       else if (H && /^Digit[1-5]$/.test(code) && !this.me.jailed) this.sendPing(C.PING_KINDS[+code.slice(5) - 1]);
-    } else {
-      this.keys.delete(code);
-      if (code === 'KeyE') this.releaseHold();
     }
+  }
+  keyUp(code) {
+    this.keys.delete(code);
+    if (code === 'KeyE') this.releaseHold();
   }
 
   // 점프: 땅에 있을 때만. 숨어 있거나 이야기 중에는 안 됨. 깨어나기 전 창귀도 안 됨
@@ -459,6 +492,7 @@ export class Game {
   updateRoleHud() {
     const H = this.me.role === 'human';
     ui.setRole(this.me.role);
+    if (this.touchCtl) this.touchCtl.build();
     document.body.classList.toggle('role-ghost', !H);
     document.body.classList.toggle('role-human', H);
     ui.$('ghostHud').classList.toggle('hidden', H);
@@ -535,7 +569,7 @@ export class Game {
     const me = this.me;
     if (this.introActive) { this.focus = null; return; }
     const H = me.role === 'human';
-    const locked = document.pointerLockElement === this.canvas;
+    const locked = this.active;
     let mx = 0, mz = 0;
     const frozen = !H && this.wakeLeft > 0;
     // 점프(위아래만, 클라이언트에서 계산)
@@ -552,13 +586,18 @@ export class Game {
       if (this.keys.has('KeyS')) mz += 1;
       if (this.keys.has('KeyA')) mx -= 1;
       if (this.keys.has('KeyD')) mx += 1;
+      // 모바일 조이스틱(아날로그)
+      if (this.joy && (this.joy.x || this.joy.z)) { mx += this.joy.x; mz += this.joy.z; }
     }
-    const run = H && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !me.jailed;
+    const joyRun = this.joy && Math.hypot(this.joy.x, this.joy.z) > 0.92;
+    const run = H && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || joyRun || (this.joy && this.joy.run)) && !me.jailed;
     let speed = H ? (run ? C.SPEED_RUN : C.SPEED_WALK) : C.SPEED_GHOST;
     if (H && this.snap && this.snap.sab.plague && !me.jailed) speed *= C.PLAGUE_SPEED_MUL;
     const len = Math.hypot(mx, mz);
     const moving = len > 0;
     if (moving) {
+      // 조이스틱을 조금만 밀면 천천히(키보드는 항상 1)
+      speed *= Math.max(0.35, Math.min(1, len));
       mx /= len; mz /= len;
       const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
       // 앞(-Z)은 (-sin, -cos), 오른쪽은 (cos, -sin)
@@ -887,7 +926,8 @@ export class Game {
     if (!f) { ui.setPrompt(null); return; }
     const instant = f.kind === 'hide' || f.kind === 'clue';
     const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + M.TOOLS[f.id].key) }) : t('act_' + f.kind);
-    ui.setPrompt(txt, instant ? t('pressE') : t('holdE'));
+    const sfx = this.touch ? '_touch' : '';
+    ui.setPrompt(txt, instant ? t('pressE' + sfx) : t('holdE' + sfx));
   }
 
   // ============================================================ 디버그(?debug=1)
@@ -932,6 +972,7 @@ export class Game {
 
   dispose() {
     this.disposed = true;
+    if (this.touchCtl) this.touchCtl.dispose();
     this.minimap.toggleBig(false);
     this.audio.stopGhostVoices();
     ui.setFear(0); ui.setWake(0); ui.setRole(null);

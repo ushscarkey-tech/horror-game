@@ -138,7 +138,8 @@ export class Hints {
   reset() { this.shown.clear(); this.queue = []; this.hide(); }
   trigger(key) {
     if (!this.on || this.shown.has(key)) return;
-    const text = t('hint_' + key);
+    const tk = 'hint_' + key + '_touch';
+    let text = document.body.classList.contains('touch') && t(tk) !== tk ? t(tk) : t('hint_' + key);
     if (!text || text === 'hint_' + key) { this.shown.add(key); return; }
     this.shown.add(key);
     this.queue.push(text);
