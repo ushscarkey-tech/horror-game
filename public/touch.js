@@ -92,7 +92,7 @@ export class TouchControls {
     const g = this.game;
     const H = g.me.role === 'human';
     const jailed = H && g.me.jailed;
-    this.root.classList.toggle('hidden', !!(g.introActive || g.over));
+    this.root.classList.toggle('hidden', !!(g.introActive || g.over || g.death));
     this.root.classList.toggle('jailed', jailed);
     const e = this.root.querySelector('[data-k="KeyE"]');
     if (e) {

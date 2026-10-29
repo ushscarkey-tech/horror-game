@@ -398,16 +398,16 @@ export class Game {
         if (m.id !== this.me.id && H) this.hints.trigger('someoneJailed');
         if (m.id === this.me.id) {
           this.me.jailed = true;
-          this.hints.trigger('jailed');
-          ui.toast(t('youCaught'), { warn: true, dur: 3 });
-          ui.dim(0.85, 1500);
           this.releaseHold();
           this.spectateIdx = -1; this.spectateId = null;
+          this.startDeath(m);
+        } else if (m.by === this.me.id) {
+          ui.toast(t('caughtBy_me', { name: name(m.id) }), { warn: true, dur: 3 });
         } else {
           ui.toast(t('lampOutName', { name: name(m.id) }), { dur: 3.5 });
           ui.dim(0.45, 600);
         }
-        this.audio.playSound('lampOff', null, 0.8);
+        if (m.id !== this.me.id) this.audio.playSound('lampOff', null, 0.8);
         break;
       case 'rescued':
         ui.toast(t('rescued', { name: name(m.id) }), { dur: 3 });
@@ -502,6 +502,95 @@ export class Game {
     this.lanternMesh.visible = H;
   }
 
+  // ============================================================ 잡히는 장면(약 5.8초)
+  // 0~0.7초 창귀 쪽으로 고개가 돌아간다 / ~2.4초 창귀가 천천히 다가온다, 등불이 흔들리며 꺼져 간다
+  // ~3.4초 긴 팔이 다가오고 시야가 주저앉으며 어두워진다 / ~5초 검은 화면에 글 / ~5.8초 호랑이 굴에서 눈을 뜬다
+  // 갑자기 튀어나오거나 큰 소리가 나지 않게 모두 서서히 바뀐다.
+  startDeath(m) {
+    const me = this.me;
+    const px = m.x ?? me.x, py = m.y ?? me.y;
+    let gx, gy;
+    const r = m.by && this.remotes.get(m.by);
+    if (r && r.known) { gx = r.x; gy = r.y; }
+    else { gx = px - Math.sin(me.yaw) * 3; gy = py - Math.cos(me.yaw) * 3; }
+    // 너무 가까우면 2.6m 뒤로 물려서 다가오는 모습이 보이게
+    let dx = gx - px, dy = gy - py, d = Math.hypot(dx, dy) || 1;
+    if (d < 2.6 || d > 4.5) { const dd = clamp(d, 2.6, 4.5); gx = px + dx / d * dd; gy = py + dy / d * dd; d = dd; }
+    const toGhostYaw = Math.atan2(-(gx - px), -(gy - py));
+    if (!this.deathGhost) { this.deathGhost = A.makeGhostModel(); this.scene.add(this.deathGhost); }
+    this.deathGhost.visible = true;
+    this.death = { start: performance.now(), px, py, gx, gy, yaw0: me.yaw, pitch0: me.pitch, yaw1: toGhostYaw, by: m.by, card: false, done: false };
+    document.body.classList.add('cinematic', 'dying');
+    const el = ui.$('deathCard');
+    el.querySelector('h2').textContent = t('death_title');
+    el.querySelector('p').textContent = t('death_sub');
+    el.querySelector('.hint').textContent = t('death_hint');
+    el.classList.remove('hidden', 'show');
+    el.style.opacity = '0';
+    this.audio.playSound('deathDrone', null, 0.8);
+  }
+  get deathLeft() { return this.death ? Math.max(0, 5800 - (performance.now() - this.death.start)) : 0; }
+  updateDeath(now) {
+    const D = this.death;
+    const t = (now - D.start) / 1000;
+    const cam = this.camera;
+    const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+    const el = ui.$('deathCard');
+    if (t < 4.9) {
+      // 카메라: 원래 자리에서 창귀 쪽으로 돌아보고, 3초 뒤부터 무릎 꿇듯 낮아진다
+      const turn = ease(t / 0.7);
+      const sink = ease((t - 2.6) / 1.0);
+      const sway = Math.sin(t * 1.6) * 0.01 * (1 - sink);
+      cam.position.set(D.px, C.EYE_HEIGHT - 0.7 * sink + sway, D.py);
+      const yaw = angLerp(D.yaw0, D.yaw1, turn) + Math.sin(t * 1.3) * 0.015;
+      const near = ease((t - 0.3) / 2.1);
+      const pitch = lerp(D.pitch0, 0.24, turn) + 0.3 * near + 0.2 * sink;
+      cam.rotation.set(pitch, yaw, sink * 0.12, 'YXZ');
+      // 창귀: 2.4초까지 1.45m 앞으로 미끄러져 오고, 그 뒤 몸을 숙여 얼굴을 들이민다
+      const g = this.deathGhost, u = g.userData;
+      const k = ease((t - 0.3) / 2.1);
+      const dx = D.gx - D.px, dy = D.gy - D.py, d = Math.hypot(dx, dy) || 1;
+      const dist = lerp(d, 1.45, k);
+      g.position.set(D.px + dx / d * dist, 0, D.py + dy / d * dist);
+      g.rotation.y = Math.atan2(D.px - g.position.x, D.py - g.position.z) + Math.PI;
+      const op = Math.min(0.92, ease(t / 0.5) * 0.92);
+      u.mats[0].opacity = op; u.faceMat.opacity = Math.min(1, op * 1.3);
+      A.animateGhost(g, now / 1000);
+      // 다가올수록 고개를 들고 앞으로 숙인다, 팔이 천천히 올라온다
+      const lean = ease((t - 2.2) / 1.0);
+      u.body.rotation.x = -0.1 - 0.35 * lean;
+      u.headPivot.rotation.x = 0.42 - 0.62 * lean;
+      u.headPivot.rotation.z *= 0.4; u.headPivot.rotation.y *= 0.3; // 얼굴이 정면으로 보이게
+      u.arms.forEach((a, i) => { a.rotation.x = -0.3 * lean + Math.sin(t * 0.8 + i) * 0.05; a.rotation.z = 0; });
+      // 창귀 숨소리를 바로 앞에서
+      this.audio.ghostVoice('__death', { x: g.position.x, y: 1.9, z: g.position.z }, t < 3.6);
+      this.audio.setHeart(t < 2.6 ? 1 : 0);
+    }
+    // 화면: 3.2초부터 어두워져 3.9초에 완전히 검다 → 글이 나타난다 → 5초부터 밝아진다
+    const black = t < 3.2 ? 0 : t < 3.9 ? ease((t - 3.2) / 0.7) : t < 5.0 ? 1 : 1 - ease((t - 5.0) / 0.8);
+    el.style.opacity = String(black);
+    if (t > 3.9 && !D.card) { D.card = true; el.classList.add('show'); this.audio.playSound('drag', null, 0.7); this.audio.playSound('lampOff', null, 0.6); }
+    if (t > 4.9 && !D.done) {
+      D.done = true;
+      this.deathGhost.visible = false;
+      this.audio.ghostVoice('__death', null, false);
+      el.classList.remove('show');
+    }
+    if (t >= 5.8) this.endDeath();
+    return t < 4.9; // true면 카메라를 이 장면이 잡고 있다
+  }
+  endDeath() {
+    if (!this.death) return;
+    this.death = null;
+    if (this.deathGhost) this.deathGhost.visible = false;
+    this.audio.ghostVoice('__death', null, false);
+    const el = ui.$('deathCard');
+    el.classList.add('hidden'); el.classList.remove('show'); el.style.opacity = '0';
+    document.body.classList.remove('dying');
+    if (!this.introActive && !this.outro) document.body.classList.remove('cinematic');
+    if (!this.over) { this.hints.trigger('jailed'); ui.toast(t('jailed'), { dur: 3 }); }
+  }
+
   // 이야기 카드가 바뀌면 카메라 장면도 바꾼다
   setShot(shot) {
     this.shotObj = shot; this.shotStart = performance.now();
@@ -535,6 +624,7 @@ export class Game {
   }
 
   end() {
+    if (this.death) this.endDeath();
     this.over = true;
     this.audio.stopGhostVoices();
     ui.setFear(0);
@@ -567,7 +657,7 @@ export class Game {
 
   updateLocal(dt, now) {
     const me = this.me;
-    if (this.introActive) { this.focus = null; return; }
+    if (this.introActive || (this.death && this.deathLeft > 900)) { this.focus = null; return; }
     const H = me.role === 'human';
     const locked = this.active;
     let mx = 0, mz = 0;
@@ -736,6 +826,7 @@ export class Game {
         ud.faceMat.opacity = Math.min(1, r.vis * 1.6);
         r.label.visible = viewerGhost && d < 14;
         r.label.material.opacity = 0.6;
+        if (this.death && this.death.by === r.id && this.deathLeft > 900) r.obj.visible = false;
         if (r.obj.visible) A.animateGhost(r.obj, now / 1000 + r.x);
       }
     }
@@ -751,10 +842,15 @@ export class Game {
     const k = this.world.setDawn(frac);
     this.frac = frac;
     this.world.update(now / 1000, dt, this.camera);
-    if (this.introActive || this.outro) {
-      // 이야기 장면: 조금 더 멀리 보이게
-      this.world.setAmbient('cinema', 1.2);
-      this.scene.fog.density = 0.028;
+    // 설명 장면(역할, 전설, 마을 둘러보기, 규칙)과 끝 장면은 달빛을 켜고 밝게, 안개를 걷어 잘 보이게
+    const cine = this.introActive || !!this.outro;
+    this.cineLight = lerp(this.cineLight ?? (cine ? 1 : 0), cine ? 1 : 0, 1 - Math.exp(-dt * 1.5));
+    const cl = this.cineLight;
+    this.world.setCinemaLight(cl);
+    this.renderer.toneMappingExposure = 1.35 + 0.75 * cl;
+    if (cl > 0.5) {
+      this.world.setAmbient('cinema', 2.4);
+      this.scene.fog.density = 0.008;
     } else if (H) {
       this.world.setAmbient('play', 0.75 + 0.45 * k);
       this.scene.fog.density = 0.05 - 0.012 * k;
@@ -781,6 +877,13 @@ export class Game {
       if (dark) inten *= 0.8;
     }
     this.lantern.intensity = inten;
+    if (this.death) {
+      // 잡히는 장면: 등불이 천천히 흔들리다(1.5Hz) 꺼진다
+      const dt2 = (now - this.death.start) / 1000;
+      const fade = clamp(1 - (dt2 - 0.8) / 2.4, 0, 1);
+      this.lantern.intensity = A.COLORS.lanternPower * fade * (0.75 + 0.25 * Math.sin(dt2 * TAU * 1.5));
+      this.lanternMesh.visible = fade > 0.05 && me.role === 'human';
+    }
     // 창귀가 가까울수록: 심장 소리, 화면 가장자리가 어두워지고 붉어진다(서서히)
     let fear = 0;
     if (H && !me.jailed && !this.introActive && !this.over && !(this.wakeLeft > 0)) {
@@ -788,7 +891,7 @@ export class Game {
       fear = clamp(1 - (ng - 3) / 15, 0, 1);
     }
     this.fear = lerp(this.fear || 0, fear, 1 - Math.exp(-dt * 1.5));
-    this.audio.setHeart(this.fear);
+    if (!this.death) this.audio.setHeart(this.fear);
     ui.setFear(this.fear);
     if (this.fear > 0.35) this.hints.trigger('ghostNear');
     this.lanternMesh.visible = H && !me.jailed && me.hidden === null && !spect && !this.introActive && !this.outro;
@@ -856,6 +959,11 @@ export class Game {
   updateCamera(now) {
     const me = this.me;
     const cam = this.camera;
+    if (this.death && !this.outroPending && this.updateDeath(now)) {
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      this.audio.setListener(cam.position, fwd, new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion));
+      return;
+    }
     if (this.introActive || this.outro) {
       const shot = this.outro ? this.outro.shot : this.shotObj || SHOTS[0];
       const st = this.outro ? this.outro.start : this.shotStart;
@@ -972,6 +1080,7 @@ export class Game {
 
   dispose() {
     this.disposed = true;
+    if (this.death) this.endDeath();
     if (this.touchCtl) this.touchCtl.dispose();
     this.minimap.toggleBig(false);
     this.audio.stopGhostVoices();

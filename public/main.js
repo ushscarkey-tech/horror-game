@@ -58,9 +58,13 @@ $('hintsToggle').onchange = (e) => hints.setEnabled(e.target.checked);
 $('music').value = String(audio.music);
 $('music').oninput = (e) => audio.setMusic(+e.target.value);
 // 첫 입력 뒤 소리를 켜고 메뉴 음악을 튼다(브라우저 자동 재생 정책)
-const wakeAudio = () => { audio.init(); if (!audio.bgmMode) audio.setBgm(screen === 'game' ? 'play' : 'menu'); };
-document.addEventListener('pointerdown', wakeAudio, { once: true });
-document.addEventListener('keydown', wakeAudio, { once: true });
+// iOS는 touchend나 click 안에서만 소리를 열어 주므로 여러 입력에 걸어 두고, 소리가 실제로 켜질 때까지 계속 시도한다
+const wakeAudio = () => {
+  audio.init();
+  if (!audio.bgmMode) audio.setBgm(screen === 'game' ? (game && game.introActive ? 'story' : 'play') : 'menu');
+  if (audio.ctx && audio.ctx.state === 'running' && audio.silentEl !== undefined) return;
+};
+for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) document.addEventListener(ev, wakeAudio, { capture: true, passive: true });
 
 // ---------------------------------------------------------------- 언어
 $('langBtn').onclick = () => toggleLang();
@@ -286,6 +290,13 @@ net.on('snap', (m) => game && game.onSnap(m));
 net.on('event', (m) => game && game.onEvent(m));
 net.on('end', (m) => {
   if (!game) return;
+  // 잡히는 장면이 재생 중이면 끝까지 보여 준 뒤 결말로 넘어간다
+  const wait = game.deathLeft || 0;
+  if (wait > 0 && !game.over) { game.outroPending = false; setTimeout(() => showEnding(m), wait); return; }
+  showEnding(m);
+});
+function showEnding(m) {
+  if (!game) return;
   const resumed = game.over;
   game.end();
   hideGameOverlays();
@@ -295,11 +306,12 @@ net.on('end', (m) => {
   // 결말과 후일담 카드를 보여 준 뒤 기록 화면
   if (resumed) ui.showEnd(m.winner, m.reason, room && room.host === myId, m.stats);
   else outro = playOutro({ winner: m.winner, reason: m.reason, stats: m.stats, isHost: room && room.host === myId, onDone: () => { outro = null; } });
-});
+}
 
 $('clickToPlay').onclick = () => game && game.lock();
 $('menuResume').onclick = () => game && game.lock();
 $('volume').value = String(audio.volume);
+$('volume').max = '1';
 $('volume').oninput = (e) => audio.setVolume(+e.target.value);
 $('menuLeave').onclick = () => {
   if (confirm(t('leaveConfirm'))) net.send({ t: 'leave' });

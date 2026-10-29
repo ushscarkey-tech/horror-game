@@ -84,8 +84,14 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   const AMB = {
     play: [0x3a4866, 0x3a2c1e],
     ghost: [0x5a6c98, 0x2a2a30],
-    cinema: [0x7e8fbc, 0x5a4634],
+    cinema: [0x9aabd6, 0x6a5440],
   };
+  // 달빛(설명 장면에서만 켠다): 마을 전체가 푸르스름하게 보이도록 위에서 비추는 빛
+  W.moon = new THREE.DirectionalLight(0xb8c8ff, 0);
+  W.moon.position.set(30, 80, 20);
+  W.moon.target.position.set(60, 0, 70);
+  S.add(W.moon, W.moon.target);
+  W.setCinemaLight = (amount) => { W.moon.intensity = 2.2 * amount; };
   W.setAmbient = (mode, intensity) => {
     const [a, b] = AMB[mode] || AMB.play;
     W.hemi.color.setHex(a); W.hemi.groundColor.setHex(b);
@@ -138,15 +144,15 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     ...M.generateForestTrees(seed).map(tr => ({ x: tr.x, y: tr.y, s: tr.s, r: tr.r })),
     ...M.EDGE_TREES.map(([x, y]) => ({ x, y, s: 0.9 + rnd() * 0.3, r: rnd() })),
   ];
-  const ring = high ? 320 : 180;
+  const ring = high ? 60 : 40;
   for (let i = 0; i < ring; i++) {
-    const side = i % 4, k = rnd() * 150 - 15, d = 1.5 + rnd() * (high ? 34 : 20);
+    const side = i % 4, k = rnd() * 150 - 15, d = 3 + rnd() * (high ? 30 : 18);
     const x = side === 0 ? k : side === 1 ? 120 + d : side === 2 ? k : -d;
     const y = side === 0 ? -d : side === 1 ? k : side === 2 ? 120 + d : k;
     if (side === 1 && y > 17 && y < 120) continue; // 개울 쪽은 아래에서 따로
     trees.push({ x, y, s: 0.8 + rnd() * 0.7, r: rnd() });
   }
-  for (let i = 0; i < 70; i++) {
+  for (let i = 0; i < 12; i++) {
     const y = 20 + rnd() * 110, x = M.streamXAt(Math.min(y, 120)) + 5 + rnd() * 18;
     trees.push({ x, y, s: 0.8 + rnd() * 0.5, r: rnd() });
   }

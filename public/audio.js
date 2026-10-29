@@ -19,8 +19,9 @@ export function noteFreq(n) {
 export class AudioEngine {
   constructor() {
     this.ctx = null;
-    this.volume = 0.5;
-    try { const v = parseFloat(localStorage.getItem('gmg_vol')); if (v >= 0 && v <= 1) this.volume = v; } catch {}
+    // 기본 볼륨을 올렸다(예전 저장값 gmg_vol은 무시하고 새 키를 쓴다)
+    this.volume = 0.85;
+    try { const v = parseFloat(localStorage.getItem('gmg_vol2')); if (v >= 0 && v <= 1) this.volume = v; } catch {}
     this.listenerPos = { x: 0, y: 0, z: 0 };
     this.cricketLevel = 1;
     this.music = 0.6;
@@ -31,9 +32,14 @@ export class AudioEngine {
 
   // 사용자 입력 뒤에 한 번 호출(브라우저 자동 재생 정책)
   init() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (this.ctx) { this.unlock(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC({ latencyHint: 'interactive' });
     this.ctx = ctx;
+    this.unlock();
+    // 탭을 다시 열거나 전화가 끝난 뒤 멈춘 소리를 되살린다
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) this.unlock(); });
     // 마스터: 컴프레서 -> 볼륨 -> 상한 -> 출력
     this.comp = ctx.createDynamicsCompressor();
     this.comp.threshold.value = -20;
@@ -44,8 +50,13 @@ export class AudioEngine {
     this.master = ctx.createGain();
     this.master.gain.value = this.volume;
     this.ceiling = ctx.createGain();
-    this.ceiling.gain.value = 0.7; // 상한 게인
-    this.comp.connect(this.master).connect(this.ceiling).connect(ctx.destination);
+    this.ceiling.gain.value = 1.0; // 상한 게인(갑자기 큰 소리는 앞의 컴프레서가 막는다)
+    // 컴프레서 뒤 보정 게인: 전체가 너무 작게 들리지 않게
+    this.makeup = ctx.createGain(); this.makeup.gain.value = 1.8;
+    this.limiter = ctx.createDynamicsCompressor();
+    this.limiter.threshold.value = -3; this.limiter.knee.value = 0; this.limiter.ratio.value = 20;
+    this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
+    this.comp.connect(this.makeup).connect(this.master).connect(this.ceiling).connect(this.limiter).connect(ctx.destination);
     this.sfx = ctx.createGain();
     this.sfx.connect(this.comp);
     this.amb = ctx.createGain();
@@ -66,6 +77,30 @@ export class AudioEngine {
     if (this.pendingBgm) { const m = this.pendingBgm; this.pendingBgm = null; this.setBgm(m); }
   }
 
+  // 모바일(특히 아이폰) 소리 잠금 풀기: 사용자 입력 안에서 불러야 한다
+  unlock() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (ctx.state !== 'running') { try { ctx.resume(); } catch {} }
+    // 아주 짧은 무음 버퍼를 한 번 재생하면 iOS가 소리 출력을 연다
+    try {
+      const b = ctx.createBuffer(1, 1, 22050);
+      const src = ctx.createBufferSource(); src.buffer = b; src.connect(ctx.destination); src.start(0);
+    } catch {}
+    // 아이폰 무음 스위치가 켜져 있어도 들리게: 오디오 세션을 '재생'으로 바꾼다(iOS 17 이상)
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+    // 그보다 오래된 iOS: 무음 HTML 오디오를 반복 재생하면 미디어 재생으로 취급된다
+    if (/iP(hone|ad|od)|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document && !this.silentEl) {
+      try {
+        const el = document.createElement('audio');
+        el.src = silentWav();
+        el.loop = true; el.setAttribute('playsinline', ''); el.volume = 0.01;
+        const p = el.play(); if (p && p.catch) p.catch(() => {});
+        this.silentEl = el;
+      } catch {}
+    }
+  }
+
   makeImpulse(sec) {
     const ctx = this.ctx, len = Math.floor(ctx.sampleRate * sec);
     const buf = ctx.createBuffer(2, len, ctx.sampleRate);
@@ -81,7 +116,7 @@ export class AudioEngine {
   setBgm(mode) {
     if (!this.ctx) { this.pendingBgm = mode; return; }
     this.bgmMode = mode;
-    const lvl = { menu: 0.5, story: 0.45, play: 0.16, end: 0.42 }[mode] ?? 0;
+    const lvl = { menu: 0.8, story: 0.75, play: 0.3, end: 0.7 }[mode] ?? 0;
     this.bgmBus.gain.setTargetAtTime(lvl * this.music, this.ctx.currentTime, 1.2);
     if (mode && !this.bgmTimer) {
       this.bgmStep = 0;
@@ -114,7 +149,7 @@ export class AudioEngine {
   musicBox(f, t, v) {
     const ctx = this.ctx;
     const out = ctx.createGain();
-    out.gain.value = 0.22 * v;
+    out.gain.value = 0.5 * v;
     out.connect(this.bgmBus);
     // 오르골 소리: 기본음 + 종 같은 배음(어긋난 비율)
     [[1, 1, 2.8], [2.0, 0.25, 1.4], [2.76, 0.18, 0.9], [5.4, 0.06, 0.4]].forEach(([r, a, d], k) => {
@@ -220,7 +255,7 @@ export class AudioEngine {
 
   setVolume(v) {
     this.volume = v;
-    try { localStorage.setItem('gmg_vol', String(v)); } catch {}
+    try { localStorage.setItem('gmg_vol2', String(v)); } catch {}
     if (this.master) this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
   }
 
@@ -304,10 +339,10 @@ export class AudioEngine {
       if (pn) { pn.pan.value = pan; lvl.connect(pn).connect(this.amb); } else lvl.connect(this.amb);
       osc.start(); lfo.start(); lfo2.start();
     };
-    mk(4300, 1.3, 38, -0.6, 0.010);
-    mk(4900, 0.9, 45, 0.5, 0.008);
-    mk(3800, 1.7, 30, 0.1, 0.007);
-    mk(5400, 0.7, 52, -0.2, 0.005);
+    mk(4300, 1.3, 38, -0.6, 0.026);
+    mk(4900, 0.9, 45, 0.5, 0.02);
+    mk(3800, 1.7, 30, 0.1, 0.018);
+    mk(5400, 0.7, 52, -0.2, 0.012);
     // 아주 낮은 바람
     const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 280;
@@ -520,10 +555,58 @@ export class AudioEngine {
       });
     }
   }
+  // 잡히는 장면: 낮게 깔렸다가 서서히 커지는 울림(갑자기 크지 않게 3초에 걸쳐)
+  s_deathDrone(_p, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = this.out(null, Math.min(gain, 0.8));
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(200, t); lp.frequency.linearRampToValueAtTime(700, t + 3.2);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 3.0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 4.6);
+    for (const [f, det] of [[noteFreq('D#2'), -8], [noteFreq('D#2'), 8], [noteFreq('A2'), 0]]) {
+      const osc = ctx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = f; osc.detune.value = det;
+      osc.frequency.linearRampToValueAtTime(f * 0.94, t + 4.5);
+      osc.connect(lp); osc.start(t); osc.stop(t + 4.7);
+    }
+    lp.connect(g).connect(o);
+    if (this.reverb) g.connect(this.reverb);
+  }
+  // 어둠 속에서 끌려가는 소리: 흙 위를 쓸리는 노이즈가 멀어진다
+  s_drag(_p, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = this.out(null, gain);
+    const src = this.noiseSrc();
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 380; bp.Q.value = 0.8;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    for (let i = 0; i < 4; i++) {
+      g.gain.setTargetAtTime(0.35 * (1 - i * 0.2), t + i * 0.32, 0.06);
+      g.gain.setTargetAtTime(0.03, t + i * 0.32 + 0.2, 0.08);
+    }
+    g.gain.setTargetAtTime(0.0001, t + 1.4, 0.2);
+    src.connect(bp).connect(g).connect(o); src.start(t, Math.random(), 2.2);
+  }
   s_ui(_p, gain) {
     const ctx = this.ctx, t = ctx.currentTime;
     const osc = ctx.createOscillator(); osc.type = 'sine'; osc.frequency.value = 660;
     const g = ctx.createGain(); this.env(g, t, 0.005, 0.08 * gain, 0.15);
     osc.connect(g).connect(this.sfx); osc.start(t); osc.stop(t + 0.2);
   }
+}
+
+// 0.5초짜리 무음 WAV(data URI)
+function silentWav() {
+  const rate = 8000, n = 4000;
+  const buf = new ArrayBuffer(44 + n);
+  const v = new DataView(buf);
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) v.setUint8(o + i, str.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  w(36, 'data'); v.setUint32(40, n, true);
+  for (let i = 0; i < n; i++) v.setUint8(44 + i, 128);
+  let bin = ''; const u = new Uint8Array(buf);
+  for (let i = 0; i < u.length; i++) bin += String.fromCharCode(u[i]);
+  return 'data:audio/wav;base64,' + btoa(bin);
 }

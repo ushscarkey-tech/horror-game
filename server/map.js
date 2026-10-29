@@ -9,7 +9,7 @@ export const FOREST_POLY = [
   [0, 0], [120, 0], [120, 17], [108, 19], [96, 21], [80, 19], [66, 22],
   [50, 20], [36, 22], [20, 19], [8, 22], [0, 20],
 ];
-export const FOREST_TREE_COUNT = 75;
+export const FOREST_TREE_COUNT = 30;
 
 export const EDGE_TREES = [
   [3, 30], [4, 54], [3, 66], [2, 92], [5, 108], [3, 116], [118, 52], [118, 96],
@@ -203,7 +203,7 @@ export function generateForestTrees(seed) {
     let bad = false;
     for (const pi of FOREST_PATHS) if (distToPolyline(x, y, PATHS[pi]) < 2 + PATH_WIDTH / 2) { bad = true; break; }
     if (bad) continue;
-    for (const t of trees) if (Math.hypot(t.x - x, t.y - y) < 3) { bad = true; break; }
+    for (const t of trees) if (Math.hypot(t.x - x, t.y - y) < 5) { bad = true; break; }
     if (bad) continue;
     for (const [bx, by, br] of blockers) if (Math.hypot(bx - x, by - y) < br) { bad = true; break; }
     if (bad) continue;
