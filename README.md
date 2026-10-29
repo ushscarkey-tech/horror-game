@@ -26,7 +26,20 @@ npx cloudflared tunnel --url http://localhost:3000
 
 출력되는 `https://....trycloudflare.com` 주소를 공유한다. 주소가 https면 클라이언트가 자동으로 `wss`로 연결한다. 터널은 서버 컴퓨터가 켜져 있는 동안만 유지된다.
 
-### 실제 배포
+### 실제 배포: Render(무료, 추천)
+
+이 저장소에는 `render.yaml`이 들어 있어서 몇 번 클릭으로 공개 주소가 생긴다.
+
+1. https://render.com 에 GitHub 계정으로 가입한다.
+2. 대시보드에서 **New → Blueprint**를 누르고 이 저장소(`horror-game`)를 고른다. 비공개 저장소면 Render에 저장소 접근 권한을 준다.
+3. **Apply**를 누르면 몇 분 뒤 `https://geumeumgol-xxxx.onrender.com` 같은 주소가 생긴다. 이 주소를 공유하면 서로 다른 와이파이에서도 방 코드로 같이 할 수 있다.
+4. 이후 GitHub에 올리면(push) 자동으로 다시 배포된다.
+
+무료 요금제는 15분 동안 아무도 접속하지 않으면 잠들고, 다음 접속 때 깨어나는 데 1분 가까이 걸린다. 행사 직전에 주소를 한 번 열어 깨워 두면 된다. 서버가 다시 시작되면 진행 중이던 방은 사라진다.
+
+GitHub Pages는 정적 파일만 올릴 수 있어서 이 게임의 WebSocket 서버를 돌릴 수 없다.
+
+### 실제 배포: 다른 호스팅
 
 Node 앱을 올릴 수 있고 WebSocket을 지원하는 호스팅(Render, Railway, Fly.io 등)에 올린다.
 
