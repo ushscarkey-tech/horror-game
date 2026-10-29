@@ -423,133 +423,142 @@ function ghostMaterial() {
 // 창귀 얼굴: 잿빛 피부, 움푹 꺼진 검은 눈구멍 속 작은 흰 눈동자(서로 다른 곳을 본다),
 // 눈 밑으로 흘러내린 검은 자국, 세로로 길게 벌어진 입, 입꼬리에서 뺨으로 갈라진 금.
 let _ghostFace = null;
+// 창귀 얼굴: 만화처럼 보이지 않게, 핏기 없는 사람 얼굴을 흐릿하게 그린다.
+// 퀭하게 꺼진 눈두덩, 흐리게 탁해진 눈동자가 정면을 똑바로 본다. 입은 살짝 벌어져 아래로 처졌다.
 function ghostFaceTextures() {
   if (_ghostFace) return _ghostFace;
-  const W = 256, H = 320;
-  const r = M.mulberry32(13);
-  const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c; };
-  const col = mk(), em = mk();
-  const g = col.getContext('2d'), e = em.getContext('2d');
-  const blob = (ctx, cx, cy, rx, ry, rot, jag, n = 22) => { // 울퉁불퉁한 타원 경로
-    ctx.beginPath();
-    for (let i = 0; i <= n; i++) {
-      const a = i / n * Math.PI * 2, k = 1 + (i === n ? 0 : (r() - 0.5) * jag);
-      const x = Math.cos(a) * rx * k, y = Math.sin(a) * ry * k;
-      const X = cx + x * Math.cos(rot) - y * Math.sin(rot), Y = cy + x * Math.sin(rot) + y * Math.cos(rot);
-      i ? ctx.lineTo(X, Y) : ctx.moveTo(X, Y);
-    }
-    ctx.closePath();
-  };
-  const soft = (ctx, x, y, rx, ry, c0, c1) => {
-    ctx.save(); ctx.translate(x, y); ctx.scale(1, ry / rx);
-    const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  const W = 256, H = 320, S = 2;
+  const r = M.mulberry32(29);
+  const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+  const g = c.getContext('2d'); g.scale(S, S);
+  const soft = (x, y, rx, ry, c0, c1, rot = 0) => {
+    g.save(); g.translate(x, y); g.rotate(rot); g.scale(1, ry / rx);
+    const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx);
     gr.addColorStop(0, c0); gr.addColorStop(1, c1);
-    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, rx, 0, 7); ctx.fill(); ctx.restore();
+    g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rx, 0, 7); g.fill(); g.restore();
   };
-  // 피부: 잿빛, 가장자리로 갈수록 투명
-  const sk = g.createRadialGradient(W / 2, H * 0.44, 10, W / 2, H * 0.5, W * 0.64);
-  sk.addColorStop(0, 'rgba(214,214,206,1)'); sk.addColorStop(0.6, 'rgba(178,180,178,1)'); sk.addColorStop(1, 'rgba(140,144,148,0)');
+  // 바탕 피부: 잿빛에 푸르스름, 가장자리로 갈수록 투명
+  const sk = g.createRadialGradient(W / 2, H * 0.45, 8, W / 2, H * 0.5, W * 0.66);
+  sk.addColorStop(0, 'rgba(196,198,190,1)'); sk.addColorStop(0.55, 'rgba(168,172,168,1)'); sk.addColorStop(0.85, 'rgba(120,126,130,.9)'); sk.addColorStop(1, 'rgba(90,96,104,0)');
   g.fillStyle = sk; g.fillRect(0, 0, W, H);
-  for (let i = 0; i < 420; i++) {
-    const v = 60 + r() * 50;
-    g.fillStyle = `rgba(${v},${v + 4},${v + 10},${0.03 + r() * 0.07})`;
-    g.beginPath(); g.arc(r() * W, r() * H, 1 + r() * 9, 0, 7); g.fill();
+  // 얼룩과 거친 살결
+  for (let i = 0; i < 900; i++) {
+    const v = 70 + r() * 70;
+    g.fillStyle = `rgba(${v},${v + 3},${v + 8},${0.025 + r() * 0.05})`;
+    g.beginPath(); g.arc(r() * W, r() * H, 0.6 + r() * 6, 0, 7); g.fill();
   }
-  // 이마의 주름, 꺼진 뺨, 관자놀이
-  g.lineCap = 'round';
-  for (let k = 0; k < 4; k++) {
-    g.strokeStyle = `rgba(60,60,66,${0.25 + r() * 0.2})`; g.lineWidth = 1.2;
-    g.beginPath(); const y = H * (0.14 + k * 0.045);
-    g.moveTo(W * 0.24, y + 6); g.quadraticCurveTo(W * 0.5, y - 6 + (r() - 0.5) * 6, W * 0.76, y + 6); g.stroke();
-  }
-  for (const [x, y, rx, ry] of [[W * 0.2, H * 0.64, 28, 56], [W * 0.8, H * 0.64, 28, 56], [W * 0.08, H * 0.32, 20, 44], [W * 0.92, H * 0.34, 20, 44]])
-    soft(g, x, y, rx, ry, 'rgba(36,38,50,.6)', 'rgba(36,38,50,0)');
-  // 눈썹 뼈 아래 그늘과 눈구멍
-  const eyes = [{ x: W * 0.32, y: H * 0.39, rot: -0.22, s: 1, px: -5, py: 2 }, { x: W * 0.69, y: H * 0.41, rot: 0.28, s: 1.08, px: 6, py: -3 }];
-  for (const E of eyes) {
-    soft(g, E.x, E.y, 46 * E.s, 38 * E.s, 'rgba(10,10,16,.95)', 'rgba(20,20,30,0)');
-    g.fillStyle = 'rgba(4,4,8,.95)'; blob(g, E.x, E.y, 31 * E.s, 22 * E.s, E.rot, 0.35); g.fill();
-  }
-  // 흘러내린 검은 자국(눈물 자리)
-  for (const E of eyes) for (let k = 0; k < 3; k++) {
-    const sx = E.x + (k - 1) * 11 + (r() - 0.5) * 6, len = 70 + r() * 110, w = 4 + r() * 6;
-    const gr = g.createLinearGradient(0, E.y, 0, E.y + len);
-    gr.addColorStop(0, 'rgba(0,0,0,.95)'); gr.addColorStop(0.7, 'rgba(0,0,0,.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-    g.strokeStyle = gr; g.lineWidth = w; g.beginPath(); g.moveTo(sx, E.y + 10);
-    g.bezierCurveTo(sx + (r() - 0.5) * 10, E.y + len * 0.35, sx + (r() - 0.5) * 16, E.y + len * 0.7, sx + (r() - 0.5) * 12, E.y + len); g.stroke();
-  }
-  // 부릅뜬 눈: 흐린 흰자 위에 바늘구멍 같은 눈동자, 서로 다른 곳을 본다
-  for (const E of eyes) {
-    g.save(); g.translate(E.x, E.y); g.rotate(E.rot * 0.5);
-    g.beginPath(); g.ellipse(0, 0, 19 * E.s, 13 * E.s, 0, 0, 7); g.clip();
-    const sc = g.createRadialGradient(0, 0, 2, 0, 0, 20 * E.s);
-    sc.addColorStop(0, '#dcd8c6'); sc.addColorStop(0.7, '#a8a698'); sc.addColorStop(1, '#3a3a38');
-    g.fillStyle = sc; g.fillRect(-30, -20, 60, 40);
-    g.strokeStyle = 'rgba(70,64,64,.6)'; g.lineWidth = 0.8;
-    for (let k = 0; k < 7; k++) { const a = r() * 6.28; g.beginPath(); g.moveTo(Math.cos(a) * 20, Math.sin(a) * 14); g.quadraticCurveTo(Math.cos(a) * 12 + (r() - 0.5) * 6, Math.sin(a) * 8, Math.cos(a) * 7, Math.sin(a) * 5); g.stroke(); }
-    g.fillStyle = 'rgba(60,62,60,.9)'; g.beginPath(); g.arc(E.px, E.py, 5.2, 0, 7); g.fill();
-    g.fillStyle = '#000'; g.beginPath(); g.arc(E.px, E.py, 2.6, 0, 7); g.fill();
-    g.restore();
-    // 아래 눈꺼풀 처짐
-    g.strokeStyle = 'rgba(20,18,22,.8)'; g.lineWidth = 2;
-    g.beginPath(); g.ellipse(E.x, E.y + 4, 21 * E.s, 15 * E.s, E.rot * 0.5, 0.15, Math.PI - 0.15); g.stroke();
-  }
-  // 콧대 없이 콧구멍만
-  g.fillStyle = 'rgba(10,10,14,.92)';
-  blob(g, W / 2 - 7, H * 0.565, 3.2, 8, 0.25, 0.2, 10); g.fill();
-  blob(g, W / 2 + 7, H * 0.565, 3.2, 8, -0.25, 0.2, 10); g.fill();
-  // 입: 턱이 빠질 듯 아래로 늘어나 벌어진 검은 구멍, 고르지 않은 이
-  const mx = W / 2 + 3, my = H * 0.77;
-  soft(g, mx, my, 44, 72, 'rgba(10,10,14,.8)', 'rgba(20,20,26,0)');
-  g.save(); g.translate(mx, my); g.rotate(0.07);
-  blob(g, 0, 0, 21, 44, 0, 0.28, 30);
-  g.fillStyle = '#000'; g.fill();
-  g.clip();
-  g.fillStyle = 'rgba(176,170,150,.95)';
-  for (let k = -3; k <= 3; k++) { const h = 7 + r() * 11, w = 3 + r() * 2.5; g.beginPath(); g.moveTo(k * 6 - w / 2, -46); g.lineTo(k * 6 + w / 2, -46); g.lineTo(k * 6 + (r() - 0.5) * 2, -42 + Math.abs(k) * 2.5 + h); g.closePath(); g.fill(); }
-  for (let k = -2; k <= 2; k++) { const h = 6 + r() * 8; g.beginPath(); g.moveTo(k * 6.5 - 2, 50); g.lineTo(k * 6.5 + 2, 50); g.lineTo(k * 6.5, 44 - Math.abs(k) * 2 - h); g.closePath(); g.fill(); }
-  g.restore();
-  // 입꼬리에서 귀 쪽으로 찢어진 듯 갈라진 금
-  g.strokeStyle = 'rgba(8,8,12,.6)';
-  for (const sd of [-1, 1]) {
-    g.lineWidth = 1.8; g.beginPath(); g.moveTo(mx + sd * 18, my - 26);
-    g.quadraticCurveTo(mx + sd * 46, my - 44, mx + sd * 74, my - 86); g.stroke();
-    g.lineWidth = 1; g.beginPath(); g.moveTo(mx + sd * 46, my - 46); g.lineTo(mx + sd * 58, my - 36); g.stroke();
-  }
-  // 실금
-  const crack = (x, y, a, len, w) => {
-    g.strokeStyle = `rgba(36,38,48,${0.35 + r() * 0.3})`; g.lineWidth = w;
+  // 얼굴 굴곡: 관자놀이, 광대 아래 꺼진 뺨, 턱 아래 그늘
+  soft(W * 0.08, H * 0.36, 34, 70, 'rgba(30,34,44,.55)', 'rgba(30,34,44,0)');
+  soft(W * 0.92, H * 0.36, 34, 70, 'rgba(30,34,44,.55)', 'rgba(30,34,44,0)');
+  soft(W * 0.22, H * 0.66, 30, 52, 'rgba(34,38,48,.5)', 'rgba(34,38,48,0)', 0.2);
+  soft(W * 0.78, H * 0.66, 30, 52, 'rgba(34,38,48,.5)', 'rgba(34,38,48,0)', -0.2);
+  soft(W * 0.5, H * 0.97, 70, 26, 'rgba(20,22,30,.6)', 'rgba(20,22,30,0)');
+  // 광대와 이마, 콧등의 희미한 밝은 면
+  soft(W * 0.5, H * 0.2, 60, 30, 'rgba(226,226,218,.35)', 'rgba(226,226,218,0)');
+  soft(W * 0.3, H * 0.55, 22, 14, 'rgba(220,220,212,.3)', 'rgba(220,220,212,0)');
+  soft(W * 0.7, H * 0.55, 22, 14, 'rgba(220,220,212,.3)', 'rgba(220,220,212,0)');
+  soft(W * 0.5, H * 0.5, 7, 34, 'rgba(225,225,216,.35)', 'rgba(225,225,216,0)');
+  // 코: 콧등 옆 그늘, 콧망울 아래 그늘, 콧구멍
+  soft(W * 0.44, H * 0.52, 7, 30, 'rgba(50,52,60,.35)', 'rgba(50,52,60,0)');
+  soft(W * 0.56, H * 0.52, 7, 30, 'rgba(50,52,60,.35)', 'rgba(50,52,60,0)');
+  soft(W * 0.5, H * 0.625, 20, 7, 'rgba(40,40,48,.45)', 'rgba(40,40,48,0)');
+  for (const dx of [-7, 7]) soft(W * 0.5 + dx, H * 0.615, 4, 2.6, 'rgba(14,12,16,.9)', 'rgba(14,12,16,0)', dx * 0.04);
+  // 실핏줄처럼 비치는 푸른 혈관(관자놀이, 이마)
+  const vein = (x, y, a, n, w) => {
+    g.strokeStyle = `rgba(60,72,96,${0.18 + r() * 0.16})`; g.lineWidth = w; g.lineCap = 'round';
     g.beginPath(); g.moveTo(x, y);
-    for (let k = 0; k < len; k++) { a += (r() - 0.5) * 0.9; x += Math.cos(a) * 5; y += Math.sin(a) * 5; g.lineTo(x, y); }
+    for (let k = 0; k < n; k++) { a += (r() - 0.5) * 0.7; x += Math.cos(a) * 4; y += Math.sin(a) * 4; g.lineTo(x, y); if (r() < 0.15 && w > 0.5) vein(x, y, a + (r() < 0.5 ? 0.8 : -0.8), n / 2, w * 0.6); }
     g.stroke();
   };
-  for (let i = 0; i < 10; i++) crack(W * (0.15 + r() * 0.7), H * (0.08 + r() * 0.85), r() * 6.28, 5 + r() * 7, 0.9);
-  // 발광 맵: 피부는 은은하게, 눈구멍과 입은 검게, 흰자만 조금 더 밝게
-  e.fillStyle = '#000'; e.fillRect(0, 0, W, H);
-  const ed = e.createRadialGradient(W / 2, H * 0.48, 10, W / 2, H * 0.5, W * 0.62);
-  ed.addColorStop(0, 'rgba(120,122,124,1)'); ed.addColorStop(0.7, 'rgba(66,68,74,1)'); ed.addColorStop(1, 'rgba(0,0,0,1)');
-  e.fillStyle = ed; e.fillRect(0, 0, W, H);
-  for (const E of eyes) { soft(e, E.x, E.y, 44, 36, 'rgba(0,0,0,1)', 'rgba(0,0,0,0)'); }
-  soft(e, mx, my, 40, 66, 'rgba(0,0,0,1)', 'rgba(0,0,0,0)');
-  for (const E of eyes) {
-    e.save(); e.translate(E.x, E.y); e.rotate(E.rot * 0.5);
-    e.fillStyle = 'rgba(190,188,176,1)'; e.beginPath(); e.ellipse(0, 0, 17 * E.s, 11 * E.s, 0, 0, 7); e.fill();
-    e.fillStyle = '#000'; e.beginPath(); e.arc(E.px, E.py, 5, 0, 7); e.fill();
-    e.restore();
+  for (const [x, y, a] of [[30, 90, 1.2], [226, 96, 1.9], [40, 160, 1.4], [216, 168, 1.7], [110, 40, 0.3], [150, 50, 2.6]]) vein(x, y, a, 12, 1.1);
+  // 눈두덩: 깊고 넓게 꺼진 그늘(눈썹 없음)
+  const EY = H * 0.405, EX = [W * 0.315, W * 0.685];
+  for (const x of EX) {
+    soft(x, EY - 2, 50, 40, 'rgba(12,12,18,.92)', 'rgba(26,26,36,0)');
+    soft(x, EY + 2, 34, 20, 'rgba(4,4,8,.95)', 'rgba(10,10,16,0)');
+    soft(x + (x < W / 2 ? 6 : -6), EY + 22, 26, 10, 'rgba(60,40,52,.35)', 'rgba(60,40,52,0)'); // 눈 밑 검붉은 그늘
   }
-  const t1 = new THREE.CanvasTexture(col); t1.colorSpace = THREE.SRGBColorSpace;
-  const t2 = new THREE.CanvasTexture(em); t2.colorSpace = THREE.SRGBColorSpace;
-  _ghostFace = { map: t1, emissive: t2 };
+  // 눈: 가늘게 뜬 아몬드꼴, 탁한 흰자, 넓고 뿌연 눈동자, 아주 작은 동공이 정면을 본다
+  for (const x of EX) {
+    g.save(); g.translate(x, EY); const es = x < W / 2 ? 1.25 : 1.4; g.scale(es, es);
+    const eye = () => { g.beginPath(); g.moveTo(-17, 1); g.bezierCurveTo(-9, -9, 9, -10, 17, -1); g.bezierCurveTo(9, 7, -9, 8, -17, 1); g.closePath(); };
+    eye(); g.save(); g.clip();
+    const sc = g.createLinearGradient(0, -10, 0, 8);
+    sc.addColorStop(0, '#5a5a56'); sc.addColorStop(0.35, '#a6a498'); sc.addColorStop(1, '#8c8a80');
+    g.fillStyle = sc; g.fillRect(-20, -12, 40, 24);
+    g.strokeStyle = 'rgba(110,70,70,.35)'; g.lineWidth = 0.5;
+    for (let k = 0; k < 6; k++) { const sd = k < 3 ? -1 : 1; g.beginPath(); g.moveTo(sd * 17, (r() - 0.5) * 4); g.quadraticCurveTo(sd * 12, (r() - 0.5) * 6, sd * 8, (r() - 0.5) * 4); g.stroke(); }
+    const ir = g.createRadialGradient(0, -1, 0.5, 0, -1, 8.5);
+    ir.addColorStop(0, '#2a2a2c'); ir.addColorStop(0.18, '#3c3e40'); ir.addColorStop(0.3, '#b8bcb8'); ir.addColorStop(0.85, '#8e9490'); ir.addColorStop(1, '#4a4c4c');
+    g.fillStyle = ir; g.beginPath(); g.arc(0, -1, 8.5, 0, 7); g.fill();
+    g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(-20, -12, 40, 5); // 윗눈꺼풀 그림자
+    g.restore();
+    g.strokeStyle = 'rgba(10,8,12,.95)'; g.lineWidth = 2.2; g.beginPath(); g.moveTo(-17, 1); g.bezierCurveTo(-9, -9, 9, -10, 17, -1); g.stroke();
+    g.strokeStyle = 'rgba(70,40,46,.7)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-16, 2); g.bezierCurveTo(-9, 8, 9, 7, 16, 0); g.stroke();
+    g.restore();
+  }
+  // 입: 핏기 없는 입술이 살짝 벌어져 있고 입꼬리는 아래로 처졌다
+  const MY = H * 0.745;
+  soft(W * 0.5, MY + 2, 34, 14, 'rgba(40,36,44,.45)', 'rgba(40,36,44,0)');
+  g.fillStyle = 'rgba(112,100,108,.75)';
+  g.beginPath(); g.moveTo(W * 0.5 - 27, MY + 6); g.bezierCurveTo(W * 0.5 - 12, MY - 6, W * 0.5 + 12, MY - 6, W * 0.5 + 27, MY + 6);
+  g.bezierCurveTo(W * 0.5 + 12, MY + 13, W * 0.5 - 12, MY + 13, W * 0.5 - 27, MY + 6); g.fill();
+  g.fillStyle = 'rgba(4,2,6,.95)';
+  g.beginPath(); g.moveTo(W * 0.5 - 22, MY + 5); g.bezierCurveTo(W * 0.5 - 9, MY - 1, W * 0.5 + 9, MY - 1, W * 0.5 + 22, MY + 5);
+  g.bezierCurveTo(W * 0.5 + 8, MY + 9, W * 0.5 - 8, MY + 9, W * 0.5 - 22, MY + 5); g.fill();
+  g.strokeStyle = 'rgba(40,30,38,.6)'; g.lineWidth = 0.6;
+  for (let k = 0; k < 4; k++) { const x = W * 0.5 - 18 + r() * 36; g.beginPath(); g.moveTo(x, MY - 2 - r() * 2); g.lineTo(x + (r() - 0.5) * 3, MY + 1); g.stroke(); } // 갈라진 입술
+  // 전체를 한 번 흐리게 덮는 어두운 기운(얼굴 아래쪽과 가장자리)
+  const fog = g.createLinearGradient(0, 0, 0, H);
+  fog.addColorStop(0, 'rgba(10,12,18,.2)'); fog.addColorStop(0.45, 'rgba(10,12,18,0)'); fog.addColorStop(1, 'rgba(10,12,18,.35)');
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = fog; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over';
+  const t1 = new THREE.CanvasTexture(c); t1.colorSpace = THREE.SRGBColorSpace; t1.anisotropy = 4;
+  _ghostFace = { map: t1 };
   return _ghostFace;
 }
-// 머리 앞쪽 곡면에 얼굴을 붙인다(머리 공 바로 바깥)
+// 머리 모양: 턱 쪽을 좁혀 달걀이 아니라 마른 얼굴처럼
+function ghostHeadDeform(geo) {
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (y < 0) { const k = Math.min(1, -y / 0.16); x *= 1 - 0.3 * k * k; z *= 1 - 0.12 * k * k; }
+    if (z < 0 && y > -0.05 && y < 0.06) x *= 0.97; // 광대 아래 살짝 꺼짐
+    p.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+// 머리 앞쪽 곡면에 얼굴을 붙인다(평면 좌표를 경도/위도로 보고 공 위에 감는다)
 function ghostFaceGeometry(R) {
-  // 평면 좌표를 경도/위도로 보고 공 위에 감는다(머리 밖으로 삐져나가지 않게)
-  const geo = new THREE.PlaneGeometry(0.27, 0.34, 16, 18);
+  const geo = new THREE.PlaneGeometry(0.27, 0.34, 18, 22);
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const lon = p.getX(i) / R, lat = (p.getY(i) - 0.01) / R;
     p.setXYZ(i, -R * Math.cos(lat) * Math.sin(lon), R * Math.sin(lat), -R * Math.cos(lat) * Math.cos(lon));
+  }
+  return ghostHeadDeform(geo);
+}
+// 얼굴 앞으로 드리운 머리카락 한 가닥: 이마에서 얼굴 곡면을 따라 내려오다 턱 아래로 곧게 늘어진다
+function veilStrand(x0, w, len, hc, hr) {
+  const n = 30, geo = new THREE.PlaneGeometry(w, len, 1, n);
+  const p = geo.attributes.position;
+  const top = hc.y + hr.y * 0.92;
+  let zMin = 0;
+  const zs = [];
+  for (let j = 0; j <= n; j++) {
+    const y = top - j / n * len;
+    const ux = x0 / hr.x, uy = (y - hc.y) / hr.y;
+    const q = 1 - ux * ux - uy * uy;
+    let zs0 = q > 0 ? -hr.z * Math.sqrt(q) : 0;
+    if (uy < 0 && q > 0) zs0 *= 1 - 0.12 * Math.min(1, uy * uy);
+    zMin = Math.min(zMin, zs0 - 0.016);
+    zs.push(j === 0 ? zs0 - 0.01 : zMin);
+  }
+  for (let i = 0; i < p.count; i++) {
+    const j = Math.round((len / 2 - p.getY(i)) / len * n);
+    const y = top - j / n * len;
+    const taper = 1 - 0.55 * (j / n) + 0.25 * Math.sin(j * 0.9 + x0 * 90) * (j / n);
+    p.setXYZ(i, x0 + p.getX(i) * taper + Math.sin(j * 0.35 + x0 * 40) * 0.007 * (j / n), y, zs[j] - (j / n) * 0.02);
   }
   geo.computeVertexNormals();
   return geo;
@@ -604,7 +613,7 @@ export function makeGhostModel() {
   neck.position.y = 0.1;
   headPivot.add(neck);
   const headSkin = new THREE.MeshLambertMaterial({ color: 0x9aa2ae, emissive: 0x2a303c, transparent: true, opacity: 0, depthWrite: false });
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 12), headSkin);
+  const head = new THREE.Mesh(ghostHeadDeform(new THREE.SphereGeometry(0.16, 20, 16)), headSkin);
   head.scale.set(0.9, 1.15, 1);
   head.position.y = 0.32;
   headPivot.add(head);
@@ -643,11 +652,22 @@ export function makeGhostModel() {
     strands.add(m);
   }
   headPivot.add(strands);
+  // 얼굴을 반쯤 가린 머리카락: 보는 사람 왼쪽 눈은 거의 다 덮이고, 오른쪽 눈만 틈으로 보인다
+  const veil = new THREE.Group();
+  const hc = { y: 0.32 }, hr = { x: 0.144, y: 0.184, z: 0.16 };
+  const vx = [0.132, 0.118, 0.104, 0.093, 0.079, 0.066, 0.05, 0.036, 0.012, -0.022, -0.098, -0.124];
+  vx.forEach((x0) => {
+    const w = (x0 > 0.03 ? 0.008 : 0.005) + sr() * 0.006;
+    const m = new THREE.Mesh(veilStrand(x0 + (sr() - 0.5) * 0.004, w, 0.5 + sr() * 0.4, hc, hr), hairMat);
+    m.renderOrder = 4;
+    veil.add(m);
+  });
+  headPivot.add(veil);
   // 머리카락이 얼굴 위에 그려지게(이마와 양옆을 덮는다)
   cap.renderOrder = 4; strands.children.slice(-8).forEach(m => { m.renderOrder = 4; });
   // 얼굴: 갈라진 머리카락 사이로 잿빛 얼굴이 드러난다
   const FT = ghostFaceTextures();
-  const faceSkin = new THREE.MeshLambertMaterial({ map: FT.map, emissive: 0xb4bac4, emissiveMap: FT.map, emissiveIntensity: 0.7, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+  const faceSkin = new THREE.MeshLambertMaterial({ map: FT.map, emissive: 0xa8b0bc, emissiveMap: FT.map, emissiveIntensity: 0.55, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
   const face = new THREE.Mesh(ghostFaceGeometry(0.163), faceSkin);
   face.renderOrder = 3;
   head.add(face);
