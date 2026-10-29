@@ -8,8 +8,8 @@ import * as TX from './textures.js';
 
 export const COLORS = {
   // 하늘(새벽으로 갈수록 sky0 -> sky1)
-  sky0: new THREE.Color(0x070a13),
-  sky1: new THREE.Color(0x1d2438),
+  sky0: new THREE.Color(0x111a2c),
+  sky1: new THREE.Color(0x2a3450),
   zenith0: new THREE.Color(0x020309),
   zenith1: new THREE.Color(0x0d1426),
   dawn: new THREE.Color(0x6a4a52),

@@ -31,9 +31,9 @@ export const CONFIG = {
   GHOST_DELAY_CHOICES: [10, 30, 60],
 
   // ---- 이동 ----
-  SPEED_WALK: 3.2,
-  SPEED_RUN: 5.0,
-  SPEED_GHOST: 5.6,
+  SPEED_WALK: 4.3,
+  SPEED_RUN: 6.3,
+  SPEED_GHOST: 6.7,
   PLAGUE_SPEED_MUL: 0.75,
   PLAYER_RADIUS: 0.35,
   EYE_HEIGHT: 1.6,
@@ -43,7 +43,7 @@ export const CONFIG = {
   SPEED_CHECK_SLACK: 1.6,      // 서버 속도 검사 여유 배수(느슨하게)
 
   // ---- 잡기, 굴, 구출 ----
-  CATCH_DIST: 1.6,
+  CATCH_DIST: 2.0,
   RESCUE_HOLD_S: 3,
   SIGNAL_COOLDOWN_S: 20,
   SIGNAL_SHOW_S: 3,

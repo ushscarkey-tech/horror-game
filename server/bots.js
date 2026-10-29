@@ -50,7 +50,7 @@ export function updateBot(match, p, dt) {
   const dx = tx - p.x, dy = ty - p.y;
   const d = Math.hypot(dx, dy);
   if (d > 0.05) {
-    const step = Math.min(d, C.SPEED_GHOST * 0.92 * dt);
+    const step = Math.min(d, C.SPEED_GHOST * 0.97 * dt);
     let nx = p.x + (dx / d) * step, ny = p.y + (dy / d) * step;
     // 나무에 걸리면 옆으로 비킨다
     const [rx, ry] = M.resolveMove(nx, ny, C.PLAYER_RADIUS, match.col, true);

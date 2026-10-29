@@ -792,7 +792,7 @@ export class Game {
     const renderT = Date.now() + (this.offset || 0) - C.INTERP_DELAY_MS;
     const viewerGhost = this.me.role === 'ghost';
     const cam = this.camera.position;
-    let nearestGhost = Infinity;
+    let nearestGhost = Infinity, nearestHuman = Infinity;
     const lit = []; // 사람 등불 위치(창귀가 비치는지)
     for (const r of this.remotes.values()) {
       if (!r.known || !r.buf.length) { r.obj.visible = false; continue; }
@@ -821,7 +821,9 @@ export class Game {
       }
       if (r.role === 'human' && !r.hidden && !r.jailed && !r.away) lit.push([r.x, r.y]);
       if (r.role === 'ghost') nearestGhost = Math.min(nearestGhost, Math.hypot(r.x - this.me.x, r.y - this.me.y));
+      if (r.role === 'human' && !r.hidden && !r.jailed && !r.away) nearestHuman = Math.min(nearestHuman, Math.hypot(r.x - this.me.x, r.y - this.me.y));
     }
+    this.nearestHuman = nearestHuman;
     if (this.me.role === 'human' && !this.me.jailed && this.me.hidden === null) lit.push([this.me.x, this.me.y]);
     this.nearestGhost = nearestGhost;
 
@@ -880,18 +882,20 @@ export class Game {
     const cine = this.introActive || !!this.outro;
     this.cineLight = lerp(this.cineLight ?? (cine ? 1 : 0), cine ? 1 : 0, 1 - Math.exp(-dt * 1.5));
     const cl = this.cineLight;
-    this.world.setCinemaLight(cl);
-    this.renderer.toneMappingExposure = 1.35 + 0.75 * cl;
+    // 등불 끄기 방해가 걸리면 달빛도 줄어 더 어두워진다
+    const lampsOut = !!(s && s.sab && s.sab.lamps);
+    this.world.setCinemaLight(cl, lampsOut ? 0.6 : this.world.playMoon);
+    this.renderer.toneMappingExposure = 1.85 + 0.25 * cl;
     if (cl > 0.5) {
       this.world.setAmbient('cinema', 2.4);
       this.scene.fog.density = 0.008;
     } else if (H) {
-      this.world.setAmbient('play', 0.75 + 0.45 * k);
-      this.scene.fog.density = 0.05 - 0.012 * k;
+      this.world.setAmbient('play', (lampsOut ? 1.2 : 2.1) + 0.45 * k);
+      this.scene.fog.density = (lampsOut ? 0.032 : 0.017) - 0.005 * k;
     } else {
       // 창귀 시야: 조금 더 멀리, 푸르게
-      this.world.setAmbient('ghost', 0.95 + 0.4 * k);
-      this.scene.fog.density = 0.05;
+      this.world.setAmbient('ghost', 2.2 + 0.4 * k);
+      this.scene.fog.density = 0.017;
     }
 
     // 내 등불
@@ -1065,6 +1069,12 @@ export class Game {
     }
     if (me.hidden !== null) { ui.setPrompt(t('act_unhide')); return; }
     const f = this.focus;
+    // 창귀: 사람이 가까우면 거리와 잡는 방법을 보여 준다(닿으면 자동으로 잡힌다)
+    if (!H && !f && !(this.wakeLeft > 0) && this.nearestHuman < 15) {
+      const d = this.nearestHuman;
+      ui.setPrompt(t(d <= C.CATCH_DIST + 0.4 ? 'ghost_grab' : 'ghost_chase', { d: Math.max(0, d - C.CATCH_DIST).toFixed(1) }), t('ghost_chase_sub'));
+      return;
+    }
     if (!f) { ui.setPrompt(null); return; }
     const instant = f.kind === 'hide' || f.kind === 'clue';
     const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + M.TOOLS[f.id].key) }) : t('act_' + f.kind);
