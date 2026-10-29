@@ -329,6 +329,7 @@ export class Game {
     for (const e of s.players) {
       if (e.id === this.me.id) {
         this.me.jailed = !!e.j;
+        if (!e.j) this.lastFreeAt = performance.now();
         continue;
       }
       const r = this.remoteFor(e.id);
@@ -400,7 +401,7 @@ export class Game {
           this.me.jailed = true;
           this.releaseHold();
           this.spectateIdx = -1; this.spectateId = null;
-          this.startDeath(m);
+          try { this.startDeath(m); } catch (err) { console.error('death scene', err); }
         } else if (m.by === this.me.id) {
           ui.toast(t('caughtBy_me', { name: name(m.id) }), { warn: true, dur: 3 });
         } else {
@@ -520,7 +521,16 @@ export class Game {
     const toGhostYaw = Math.atan2(-(gx - px), -(gy - py));
     if (!this.deathGhost) { this.deathGhost = A.makeGhostModel(); this.scene.add(this.deathGhost); }
     this.deathGhost.visible = true;
+    this.deathShownAt = performance.now();
     this.death = { start: performance.now(), px, py, gx, gy, yaw0: me.yaw, pitch0: me.pitch, yaw1: toGhostYaw, by: m.by, card: false, done: false };
+    // 화면을 가리는 것들을 치운다. 마지막 사람이 잡히면 판이 바로 끝나 스냅샷이 더 오지 않으므로
+    // 숨기 상태(화면 위아래를 덮는 틈), 진행 막대, 큰 지도, 단서 창을 여기서 직접 끈다.
+    me.hidden = null; me.hidePrev = null;
+    document.body.classList.remove('hiding');
+    ui.setProgress(null);
+    if (this.minimap && this.minimap.bigOpen) this.minimap.toggleBig(false);
+    ui.hide('clueBox');
+    const pw = document.getElementById('pingWheel'); if (pw) pw.classList.add('hidden');
     document.body.classList.add('cinematic', 'dying');
     const el = ui.$('deathCard');
     el.querySelector('h2').textContent = t('death_title');
@@ -529,6 +539,21 @@ export class Game {
     el.classList.remove('hidden', 'show');
     el.style.opacity = '0';
     this.audio.playSound('deathDrone', null, 0.8);
+  }
+  // 판이 끝났는데(사람 모두 잡힘) 내가 바로 직전까지 자유로운 사람이었으면 = 내가 마지막으로 잡힌 사람.
+  // 잡힌 알림을 어떤 이유로 놓쳤더라도 잡히는 장면을 틀어 준다.
+  ensureLastDeath(m) {
+    if (this.death || this.me.role !== 'human' || m.winner !== 'ghost' || m.reason !== 'allCaught') return;
+    if (this.deathShownAt && performance.now() - this.deathShownAt < 10000) return;
+    if (!this.lastFreeAt || performance.now() - this.lastFreeAt > 2500) return;
+    let by = null, bd = Infinity;
+    for (const r of this.remotes.values()) {
+      if (r.role !== 'ghost' || !r.known) continue;
+      const d = Math.hypot(r.x - this.me.x, r.y - this.me.y);
+      if (d < bd) { bd = d; by = r.id; }
+    }
+    this.me.jailed = true;
+    try { this.startDeath({ id: this.me.id, by: bd < 6 ? by : null, x: this.me.x, y: this.me.y }); } catch (err) { console.error('death scene', err); }
   }
   get deathLeft() { return this.death ? Math.max(0, 6500 - (performance.now() - this.death.start)) : 0; }
   updateDeath(now) {

@@ -290,7 +290,8 @@ net.on('snap', (m) => game && game.onSnap(m));
 net.on('event', (m) => game && game.onEvent(m));
 net.on('end', (m) => {
   if (!game) return;
-  // 잡히는 장면이 재생 중이면 끝까지 보여 준 뒤 결말로 넘어간다
+  // 내가 마지막으로 잡혔으면 잡히는 장면을 끝까지 보여 준 뒤 결말로 넘어간다
+  if (!game.over) game.ensureLastDeath(m);
   const wait = game.deathLeft || 0;
   if (wait > 0 && !game.over) { game.outroPending = false; setTimeout(() => showEnding(m), wait); return; }
   showEnding(m);
