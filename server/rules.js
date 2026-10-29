@@ -1,0 +1,690 @@
+// 그믐골 규칙: 역할 배정, 도구 스폰, 잡기, 구출, 숨기, 의식, 능력, 사보타지, 승패.
+// 서버 권한이다. 클라이언트는 위치와 요청만 보낸다.
+
+import { CONFIG as C } from './config.js';
+import * as M from './map.js';
+import { updateBot } from './bots.js';
+
+const now = () => Date.now();
+const r2 = v => Math.round(v * 100) / 100;
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+
+export function shuffle(arr, rnd) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// 도구 위치 뽑기(4번 "도구 위치 무작위")
+// 기획서 조건(35/30/25m)은 지금 후보지로는 만족하는 조합이 하나도 없다.
+// 그래서 TOOL_RELAX가 켜져 있으면 조건을 단계적으로 줄여 가며 다시 뽑고, 끝까지 안 되면 첫 번째 후보지를 쓴다.
+export function pickToolSpots(rnd) {
+  const humans = Array.from({ length: 10 }, (_, i) => M.humanStart(i));
+  const ok = (sel, gap, fromH, fromG) => {
+    for (let i = 0; i < sel.length; i++) {
+      const [x, y] = sel[i];
+      for (const [hx, hy] of humans) if (dist(x, y, hx, hy) < fromH) return false;
+      for (const [gx, gy] of M.GHOST_STARTS) if (dist(x, y, gx, gy) < fromG) return false;
+      for (let j = 0; j < i; j++) if (dist(x, y, sel[j][0], sel[j][1]) < gap) return false;
+    }
+    return true;
+  };
+  const levels = [[C.TOOL_MIN_GAP, C.TOOL_FROM_HUMAN_START, C.TOOL_FROM_GHOST_START]];
+  if (C.TOOL_RELAX) levels.push(...C.TOOL_RELAX_LEVELS);
+  for (const [gap, fromH, fromG] of levels) {
+    for (let t = 0; t < C.TOOL_PICK_TRIES; t++) {
+      const idx = M.TOOLS.map(() => Math.floor(rnd() * 3));
+      const sel = M.TOOLS.map((tool, i) => tool.spots[idx[i]]);
+      if (ok(sel, gap, fromH, fromG)) return idx;
+    }
+  }
+  return M.TOOLS.map(() => 0);
+}
+
+export class Match {
+  // players: [{id,name,bot}], settings: {duration, ghosts:'auto'|n, bots:bool, seed}
+  constructor(room, players, settings, io) {
+    this.room = room;
+    this.io = io; // { send(id,msg), broadcast(msg, filterFn) }
+    this.seed = settings.seed >>> 0;
+    this.rnd = M.mulberry32(this.seed ^ 0xa5a5a5a5);
+    this.col = M.buildColliders(this.seed);
+    this.duration = settings.duration;
+    this.ghostDelay = C.GHOST_DELAY_CHOICES.includes(Number(settings.ghostDelay)) ? Number(settings.ghostDelay) : C.GHOST_DELAY_S;
+    // 시작 전 이야기 시간. 이 동안은 시계가 돌지 않고 아무도 움직이지 않는다.
+    const intro = process.env.GMG_INTRO_S !== undefined ? Number(process.env.GMG_INTRO_S) : C.INTRO_SECONDS;
+    this.introUntil = now() + intro * 1000;
+    this.startedAt = this.introUntil;
+    this.stats = { catches: 0, rescues: 0, placed: 0, endedAt: 0 };
+    this.wasAsleep = true;
+    this.over = false;
+    this.ps = new Map();
+
+    // ---- 역할 배정
+    const real = players.slice();
+    let ghostIds = [];
+    let botCount = 0;
+    if (settings.bots) {
+      // 봇 채우기: 실제 참가자는 모두 사람, 창귀 자리는 봇
+      const n = settings.ghosts === 'auto' ? C.ghostCountAuto(real.length + 1) : Number(settings.ghosts);
+      botCount = Math.max(1, Math.min(C.GHOST_CHOICES.at(-1), n));
+    } else {
+      const n = settings.ghosts === 'auto' ? C.ghostCountAuto(real.length) : Number(settings.ghosts);
+      const g = Math.max(1, Math.min(n, real.length - 1));
+      ghostIds = shuffle(real.map(p => p.id), this.rnd).slice(0, g);
+    }
+    let gi = 0, hi = 0;
+    const humanOrder = shuffle(real.filter(p => !ghostIds.includes(p.id)).map(p => p.id), this.rnd);
+    const mk = (id, name, role, bot) => {
+      const st = role === 'ghost' ? M.ghostStart(gi) : M.humanStart(hi);
+      const p = {
+        id, name, role, bot,
+        x: st[0], y: st[1], yaw: role === 'ghost' ? Math.PI : 0, pitch: 0, run: false,
+        lastPosAt: now(), tp: 0,
+        hidden: null, hidePrev: null,
+        jailed: false, jailedAt: 0,
+        away: false,
+        carry: [],
+        action: null,
+        ability: null,
+        signalReadyAt: 0, pingReadyAt: 0,
+        phase: { inside: false, last: 0, level: 0 },
+        coughAt: 0,
+        bot: bot ? { target: null, nextAbility: now() + 4000, searchUntil: 0, wander: null, searched: new Map() } : null,
+      };
+      if (role === 'ghost') {
+        const kind = C.ABILITY_ORDER[gi % C.ABILITY_ORDER.length];
+        p.ability = { kind, readyAt: 0, uses: kind === 'lure' ? C.LURE_USES : kind === 'trap' ? C.TRAP_USES : C.ROAR_USES };
+        gi++;
+      } else hi++;
+      this.ps.set(id, p);
+      return p;
+    };
+    for (const id of ghostIds) mk(id, real.find(p => p.id === id).name, 'ghost', false);
+    for (let b = 0; b < botCount; b++) mk('bot' + (b + 1), (settings.botName || '倀鬼') + (b + 1), 'ghost', true);
+    for (const id of humanOrder) mk(id, real.find(p => p.id === id).name, 'human', false);
+
+    // ---- 도구
+    const idx = pickToolSpots(this.rnd);
+    this.tools = M.TOOLS.map((t, i) => ({
+      i, key: t.key, spot: idx[i], x: t.spots[idx[i]][0], y: t.spots[idx[i]][1],
+      state: 'ground', by: null, everPicked: false,
+    }));
+    this.ritual = 0;
+    this.ritualOpen = false;
+    this.clueRead = false;
+
+    // ---- 등불과 사보타지
+    this.lamps = M.LAMPS.map(() => true);
+    this.sab = {
+      readyAt: 0, used: { lamps: 0, plague: 0 },
+      lamps: false,
+      plague: false, herbs: [], herbsHave: 0, cure: 0,
+    };
+    this.nextBellAt = 0;
+    this.revealUntil = 0;
+    this.tickMs = 0;
+  }
+
+  // ------------------------------------------------------------ 조회
+  get inIntro() { return now() < this.introUntil; }
+  get ghostDelayS() { return process.env.GMG_GHOST_DELAY_S !== undefined ? Number(process.env.GMG_GHOST_DELAY_S) : this.ghostDelay; }
+  get ghostsAsleep() { return now() < this.startedAt + this.ghostDelayS * 1000; }
+  get elapsed() { return Math.max(0, ((this.stats.endedAt || now()) - this.startedAt) / 1000); }
+  get remaining() { return Math.max(0, this.duration - this.elapsed); }
+  humans() { return [...this.ps.values()].filter(p => p.role === 'human'); }
+  ghosts() { return [...this.ps.values()].filter(p => p.role === 'ghost'); }
+  aliveHumans() { return this.humans().filter(p => !p.jailed && !p.away); }
+
+  startPayload(id) {
+    const me = this.ps.get(id);
+    return {
+      t: 'start',
+      you: id,
+      role: me ? me.role : 'spectator',
+      ability: me && me.ability ? me.ability.kind : null,
+      seed: this.seed,
+      duration: this.duration,
+      elapsed: this.elapsed,
+      intro: Math.max(0, (this.introUntil - now()) / 1000),
+      ghostDelay: this.ghostDelayS,
+      players: [...this.ps.values()].map(p => ({ id: p.id, name: p.name, role: p.role, bot: !!p.bot })),
+      tools: this.tools.map(t => ({ x: t.x, y: t.y })),
+      me: me ? { x: me.x, y: me.y, yaw: me.yaw, tp: me.tp } : null,
+    };
+  }
+
+  // ------------------------------------------------------------ 이벤트 보내기
+  ev(msg, filter) { this.io.broadcast({ t: 'event', ...msg }, filter); }
+  evTo(id, msg) { this.io.send(id, { t: 'event', ...msg }); }
+  sound(name, x, y, gain = 1, filter) { this.ev({ kind: 'sound', name, x: r2(x), y: r2(y), gain }, filter); }
+  toHumans = (id) => { const p = this.ps.get(id); return !p || p.role === 'human'; };
+  toGhosts = (id) => { const p = this.ps.get(id); return !p || p.role === 'ghost'; };
+
+  teleport(p, x, y) {
+    p.x = x; p.y = y; p.tp++;
+    p.lastPosAt = now();
+    if (!p.bot) this.evTo(p.id, { kind: 'teleport', x: r2(x), y: r2(y), tp: p.tp });
+  }
+
+  // ------------------------------------------------------------ 입력 처리
+  onPos(id, m) {
+    const p = this.ps.get(id);
+    if (!p || this.over || p.bot) return;
+    if (p.away) p.away = false; // 돌아옴
+    if (this.inIntro) return;
+    if (p.role === 'ghost' && this.ghostsAsleep) { p.yaw = +m.yaw || 0; p.pitch = +m.pitch || 0; return; }
+    if ((m.tp | 0) !== p.tp) return; // 순간이동 전에 보낸 낡은 위치
+    p.yaw = +m.yaw || 0; p.pitch = +m.pitch || 0; p.run = !!m.run;
+    p.z = Math.max(0, Math.min(1.5, +m.z || 0));
+    if (p.hidden !== null) return;
+    let x = +m.x, y = +m.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const t = now();
+    const dt = Math.max(0.02, (t - p.lastPosAt) / 1000);
+    const vmax = p.role === 'ghost' ? C.SPEED_GHOST : C.SPEED_RUN;
+    const allowed = vmax * C.SPEED_CHECK_SLACK * dt + 1.0;
+    if (dist(x, y, p.x, p.y) > allowed) {
+      // 순간이동 막기: 마지막 위치로 되돌림
+      this.teleport(p, p.x, p.y);
+      return;
+    }
+    if (p.jailed) [x, y] = M.clampJail(x, y, C.PLAYER_RADIUS);
+    if (p.role === 'ghost' && C.GHOST_JAIL_KEEPOUT > 0) {
+      const d = dist(x, y, M.CAVE.rescue.x, M.CAVE.rescue.y);
+      if (d < C.GHOST_JAIL_KEEPOUT) { this.teleport(p, p.x, p.y); return; }
+    }
+    p.x = x; p.y = y; p.lastPosAt = t;
+    if (p.role === 'ghost') this.checkPhase(p);
+  }
+
+  checkPhase(p) {
+    const inside = M.inWallish(p.x, p.y, this.col);
+    if (inside && !p.phase.inside) {
+      const t = now();
+      p.phase.level = (t - p.phase.last < C.PHASE_WINDOW_S * 1000) ? Math.min(C.PHASE_MAX_LEVEL, p.phase.level + 1) : 1;
+      p.phase.last = t;
+      this.sound('phase', p.x, p.y, p.phase.level);
+    }
+    p.phase.inside = inside;
+  }
+
+  onInteract(id, m) {
+    const p = this.ps.get(id);
+    if (!p || this.over) return;
+    if (m.phase === 'stop') {
+      if (p.action && (!m.kind || p.action.kind === m.kind)) p.action = null;
+      return;
+    }
+    const kind = String(m.kind || '');
+    const iid = m.id;
+    const H = p.role === 'human', G = p.role === 'ghost';
+    const fail = (why) => this.evTo(id, { kind: 'actionFail', what: kind, why });
+
+    if (kind === 'unhide') {
+      if (p.hidden === null) return;
+      const back = p.hidePrev || { x: p.x, y: p.y + 2 };
+      p.hidden = null; p.hidePrev = null;
+      this.teleport(p, back.x, back.y);
+      return;
+    }
+    if (p.hidden !== null || p.away) return;
+    if (H && p.jailed && kind !== 'signal') return;
+
+    if (kind === 'hide') {
+      if (!H) return;
+      const s = M.HIDING_SPOTS[iid | 0];
+      if (!s || dist(p.x, p.y, s.x, s.y) > C.HIDE_RADIUS + 0.6) return fail('far');
+      for (const q of this.ps.values()) if (q.hidden === s.id) return fail('taken');
+      p.action = null;
+      p.hidden = s.id; p.hidePrev = { x: p.x, y: p.y };
+      p.x = s.x; p.y = s.y;
+      this.sound(s.kind === 'maru' || s.kind === 'jar' ? 'door' : 'rustle', s.x, s.y, 0.5);
+      this.evTo(id, { kind: 'hidden', spot: s.id });
+      return;
+    }
+    if (kind === 'signal') {
+      if (!H || !p.jailed) return;
+      if (now() < p.signalReadyAt) return fail('cooldown');
+      p.signalReadyAt = now() + C.SIGNAL_COOLDOWN_S * 1000;
+      this.ev({ kind: 'signal', x: M.CAVE.x, y: M.CAVE.y, by: p.id }, this.toHumans);
+      this.sound('bell', M.CAVE.rescue.x, M.CAVE.rescue.y, 0.8);
+      return;
+    }
+    if (kind === 'clue') {
+      if (!H || dist(p.x, p.y, M.CLUE.x, M.CLUE.y) > C.CLUE_RADIUS + 0.6) return;
+      if (!this.clueRead) { this.clueRead = true; this.ev({ kind: 'clue', by: p.id }, this.toHumans); }
+      else this.evTo(id, { kind: 'clue', by: p.id, again: true });
+      return;
+    }
+
+    // 길게 누르기 동작
+    const holds = {
+      pickup: H, place: H, rescue: H, ritual: H, lamp: H, herb: H, cure: H,
+      search: G,
+    };
+    if (!holds[kind]) return;
+    if (!this.validAction(p, kind, iid)) return fail('invalid');
+    p.action = { kind, id: iid, start: now(), t: 0 };
+  }
+
+  holdTime(kind) {
+    return {
+      pickup: C.PICKUP_HOLD_S, place: C.PLACE_HOLD_S, rescue: C.RESCUE_HOLD_S,
+      ritual: C.RITUAL_HOLD_S, lamp: C.LAMP_HOLD_S, herb: C.HERB_HOLD_S,
+      cure: C.CURE_HOLD_S, search: C.SEARCH_HOLD_S,
+    }[kind];
+  }
+
+  // 동작을 계속할 수 있는지(범위, 상태)
+  validAction(p, kind, iid) {
+    const slack = 0.6;
+    switch (kind) {
+      case 'pickup': {
+        const t = this.tools[iid | 0];
+        return t && t.state === 'ground' && dist(p.x, p.y, t.x, t.y) <= C.PICKUP_RADIUS + slack;
+      }
+      case 'place':
+        return p.carry.length > 0 && dist(p.x, p.y, M.SHRINE.x, M.SHRINE.y) <= C.PLACE_RADIUS + slack;
+      case 'ritual':
+        return this.ritualOpen && dist(p.x, p.y, M.SHRINE.x, M.SHRINE.y) <= C.RITUAL_RADIUS + slack;
+      case 'rescue':
+        return this.humans().some(q => q.jailed && !q.away) &&
+          dist(p.x, p.y, M.CAVE.rescue.x, M.CAVE.rescue.y) <= M.CAVE.rescue.r + slack;
+      case 'lamp': {
+        const L = M.LAMPS[iid | 0];
+        return L && !this.lamps[iid | 0] && dist(p.x, p.y, L[0], L[1]) <= C.LAMP_RADIUS + slack;
+      }
+      case 'herb': {
+        const h = this.sab.herbs[iid | 0];
+        return this.sab.plague && h && !h.taken && dist(p.x, p.y, h.x, h.y) <= C.HERB_RADIUS + slack;
+      }
+      case 'cure':
+        return this.sab.plague && this.sab.herbsHave >= C.PLAGUE_HERBS &&
+          dist(p.x, p.y, M.WELL.x, M.WELL.y) <= C.CURE_RADIUS + slack;
+      case 'search': {
+        const s = M.HIDING_SPOTS[iid | 0];
+        return s && dist(p.x, p.y, s.x, s.y) <= C.SEARCH_RADIUS + slack;
+      }
+    }
+    return false;
+  }
+
+  completeAction(p) {
+    const a = p.action;
+    p.action = null;
+    switch (a.kind) {
+      case 'pickup': {
+        const t = this.tools[a.id | 0];
+        t.state = 'carried'; t.by = p.id; t.everPicked = true;
+        p.carry.push(t.i);
+        this.sound('pickup', t.x, t.y, 1);
+        this.ev({ kind: 'pickup', tool: t.i, by: p.id });
+        break;
+      }
+      case 'place': {
+        for (const ti of p.carry) {
+          const t = this.tools[ti];
+          t.state = 'placed'; t.by = null;
+          t.x = M.SHRINE.x; t.y = M.SHRINE.y;
+          this.stats.placed++;
+          this.ev({ kind: 'placed', tool: ti, by: p.id });
+        }
+        p.carry = [];
+        this.sound('place', M.SHRINE.x, M.SHRINE.y, 0.8);
+        if (!this.ritualOpen && this.tools.every(t => t.state === 'placed')) {
+          this.ritualOpen = true;
+          this.ev({ kind: 'ritualOpen' });
+        }
+        break;
+      }
+      case 'rescue': {
+        const jailed = this.humans().filter(q => q.jailed && !q.away).sort((a, b) => a.jailedAt - b.jailedAt);
+        const q = jailed[0];
+        if (q) {
+          q.jailed = false;
+          const ang = this.rnd() * Math.PI - Math.PI / 2;
+          this.teleport(q, M.CAVE.exit.x + Math.sin(ang) * 1.5, M.CAVE.exit.y + Math.abs(Math.cos(ang)) * 0.8);
+          this.stats.rescues++;
+          this.ev({ kind: 'rescued', id: q.id, by: p.id });
+          this.sound('bell', M.CAVE.rescue.x, M.CAVE.rescue.y, 0.6);
+        }
+        break;
+      }
+      case 'lamp': {
+        this.lamps[a.id | 0] = true;
+        this.sound('lamp', M.LAMPS[a.id | 0][0], M.LAMPS[a.id | 0][1], 0.5);
+        if (this.sab.lamps && this.lamps.filter(Boolean).length >= C.LAMPS_TO_RESOLVE) {
+          this.sab.lamps = false;
+          this.lamps = this.lamps.map(() => true);
+          this.ev({ kind: 'sabResolved', sab: 'lamps' });
+        }
+        break;
+      }
+      case 'herb': {
+        const h = this.sab.herbs[a.id | 0];
+        h.taken = true; this.sab.herbsHave++;
+        this.sound('pickup', h.x, h.y, 0.5);
+        this.ev({ kind: 'herb', have: this.sab.herbsHave }, this.toHumans);
+        break;
+      }
+      case 'search': {
+        const s = M.HIDING_SPOTS[a.id | 0];
+        this.sound('rustle', s.x, s.y, 0.9);
+        const victim = [...this.ps.values()].find(q => q.hidden === s.id);
+        if (victim) this.catchHuman(victim, p);
+        else this.evTo(p.id, { kind: 'searchEmpty', spot: s.id });
+        break;
+      }
+    }
+    if (!p.bot) this.evTo(p.id, { kind: 'actionDone', what: a.kind });
+  }
+
+  catchHuman(h, by) {
+    if (h.jailed || h.role !== 'human') return;
+    const px = h.x, py = h.y;
+    // 들고 있던 도구는 그 자리에 떨어진다
+    for (const ti of h.carry) {
+      const t = this.tools[ti];
+      t.state = 'ground'; t.by = null;
+      t.x = px + (this.rnd() - 0.5) * 1.2; t.y = py + (this.rnd() - 0.5) * 1.2;
+      [t.x, t.y] = M.resolveMove(t.x, t.y, 0.4, this.col, false);
+    }
+    h.carry = [];
+    h.action = null;
+    h.hidden = null; h.hidePrev = null;
+    h.jailed = true; h.jailedAt = now();
+    const a = this.rnd() * Math.PI * 2, rr = this.rnd() * 1.5;
+    this.teleport(h, M.CAVE.x + Math.cos(a) * rr, M.CAVE.y + Math.sin(a) * rr);
+    this.stats.catches++;
+    this.ev({ kind: 'caught', id: h.id, by: by ? by.id : null, x: r2(px), y: r2(py) });
+    this.sound('caught', px, py, 0.7);
+  }
+
+  // 이야기를 다 봤거나 건너뜀. 모두 준비되면 몇 초 뒤 시작
+  onReady(id) {
+    const p = this.ps.get(id);
+    if (!p || !this.inIntro) return;
+    p.ready = true;
+    const waiting = [...this.ps.values()].filter(q => !q.bot && !q.away && !q.ready && this.io.connected(q.id));
+    if (!waiting.length) {
+      const t = now() + C.INTRO_READY_COUNTDOWN_S * 1000;
+      if (t < this.introUntil) { this.introUntil = t; this.startedAt = t; }
+    }
+  }
+
+  onAbility(id, m) {
+    const p = this.ps.get(id);
+    if (!p || this.over || p.role !== 'ghost') return;
+    this.useAbility(p, String(m.kind || ''), +m.x, +m.y);
+  }
+
+  useAbility(p, kind, tx, ty) {
+    const t = now();
+    const fail = (why) => { if (!p.bot) this.evTo(p.id, { kind: 'abilityFail', what: kind, why }); return false; };
+    if (kind === 'sabLamps' || kind === 'sabPlague') {
+      const key = kind === 'sabLamps' ? 'lamps' : 'plague';
+      if (this.ghostsAsleep) return fail('asleep');
+      if (t < this.sab.readyAt) return fail('cooldown');
+      if (this.sab.used[key] >= C.SABOTAGE_USES) return fail('used');
+      if (this.sab[key]) return fail('active');
+      this.sab.used[key]++;
+      this.sab.readyAt = t + C.SABOTAGE_TEAM_COOLDOWN_S * 1000;
+      if (key === 'lamps') {
+        this.sab.lamps = true;
+        this.lamps = this.lamps.map(() => false);
+        this.sound('lampsOut', 0, 0, 0.6);
+      } else {
+        this.sab.plague = true;
+        this.sab.herbsHave = 0; this.sab.cure = 0;
+        const spots = shuffle(M.HERB_SPOTS.slice(), this.rnd).slice(0, C.PLAGUE_HERBS);
+        this.sab.herbs = spots.map(([x, y]) => ({ x, y, taken: false }));
+        for (const h of this.humans()) h.coughAt = t + (C.COUGH_MIN_S + this.rnd() * (C.COUGH_MAX_S - C.COUGH_MIN_S)) * 1000;
+      }
+      this.ev({ kind: 'sabotage', sab: key, by: p.id, herbs: key === 'plague' ? this.sab.herbs.map(h => [h.x, h.y]) : undefined });
+      return true;
+    }
+    const ab = p.ability;
+    if (this.ghostsAsleep) return fail('asleep');
+    if (!ab || ab.kind !== kind) return fail('none');
+    if (t < ab.readyAt) return fail('cooldown');
+    if (ab.uses <= 0) return fail('used');
+    if (kind === 'lure') {
+      if (!Number.isFinite(tx) || !Number.isFinite(ty)) return fail('target');
+      const d = dist(p.x, p.y, tx, ty);
+      if (d > C.LURE_RANGE) { tx = p.x + (tx - p.x) * C.LURE_RANGE / d; ty = p.y + (ty - p.y) * C.LURE_RANGE / d; }
+      const names = ['pickup', 'door', 'bell', 'whisper'];
+      const name = names[Math.floor(this.rnd() * names.length)];
+      this.sound(name, tx, ty, name === 'bell' ? 0.8 : 1);
+      ab.readyAt = t + C.LURE_COOLDOWN_S * 1000;
+    } else if (kind === 'trap') {
+      const cands = this.tools.filter(tl => tl.state === 'ground' && !tl.everPicked);
+      if (!cands.length) return fail('noTool');
+      const tl = cands[Math.floor(this.rnd() * cands.length)];
+      const others = [0, 1, 2].filter(i => i !== tl.spot);
+      tl.spot = others[Math.floor(this.rnd() * others.length)];
+      [tl.x, tl.y] = M.TOOLS[tl.i].spots[tl.spot];
+      ab.readyAt = t + C.TRAP_COOLDOWN_S * 1000;
+      ab.uses--;
+      this.ev({ kind: 'trapDone', tool: tl.i }, this.toGhosts);
+    } else if (kind === 'roar') {
+      ab.readyAt = t + C.ROAR_COOLDOWN_S * 1000;
+      ab.uses--;
+      this.revealUntil = t + C.ROAR_REVEAL_S * 1000;
+      this.ev({ kind: 'sound', name: 'roar', gain: 1 });
+      this.ev({ kind: 'reveal', dur: C.ROAR_REVEAL_S }, this.toGhosts);
+    } else return fail('none');
+    if (!p.bot) this.evTo(p.id, { kind: 'abilityUsed', what: kind });
+    return true;
+  }
+
+  onPing(id, m) {
+    const p = this.ps.get(id);
+    if (!p || this.over || p.role !== 'human' || p.away) return;
+    if (now() < p.pingReadyAt) return;
+    const kind = C.PING_KINDS.includes(m.kind) ? m.kind : 'here';
+    let x = +m.x, y = +m.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { x = p.x; y = p.y; }
+    if (dist(x, y, p.x, p.y) > 40) { x = p.x; y = p.y; }
+    p.pingReadyAt = now() + C.PING_COOLDOWN_S * 1000;
+    this.ev({ kind: 'ping', ping: kind, x: r2(x), y: r2(y), by: p.id }, this.toHumans);
+  }
+
+  // 접속이 끊긴 지 오래되었거나 나감
+  markGone(id) {
+    const p = this.ps.get(id);
+    if (!p) return;
+    if (p.role === 'ghost') {
+      p.bot = { target: null, nextAbility: now() + 3000, searchUntil: 0, wander: null, searched: new Map() };
+      p.action = null;
+    } else {
+      p.away = true;
+      p.action = null;
+    }
+  }
+  markBack(id) {
+    const p = this.ps.get(id);
+    if (!p) return;
+    p.away = false;
+    if (p.role === 'ghost' && p.bot && !String(p.id).startsWith('bot')) { p.bot = null; p.action = null; }
+  }
+
+  // ------------------------------------------------------------ 틱
+  tick(dt) {
+    if (this.over) return;
+    if (this.inIntro) return;
+    const t0 = process.hrtime.bigint();
+    const t = now();
+
+    const asleep = this.ghostsAsleep;
+    if (this.wasAsleep && !asleep) this.ev({ kind: 'ghostsWake' });
+    this.wasAsleep = asleep;
+    // 봇
+    if (!asleep) for (const p of this.ps.values()) if (p.bot) updateBot(this, p, dt);
+
+    // 잡기(창귀 1.6m)
+    for (const g of asleep ? [] : this.ghosts()) {
+      for (const h of this.humans()) {
+        if (h.jailed || h.hidden !== null || h.away) continue;
+        if (dist(g.x, g.y, h.x, h.y) <= C.CATCH_DIST) this.catchHuman(h, g);
+      }
+    }
+
+    // 길게 누르기 동작
+    for (const p of this.ps.values()) {
+      if (!p.action) continue;
+      if (p.hidden !== null || (p.jailed && p.action.kind !== 'signal') || !this.validAction(p, p.action.kind, p.action.id)) {
+        if (!p.bot) this.evTo(p.id, { kind: 'actionFail', what: p.action.kind, why: 'moved' });
+        p.action = null; continue;
+      }
+      if (p.action.kind === 'ritual' || p.action.kind === 'cure') continue;
+      p.action.t += dt;
+      if (p.action.t >= this.holdTime(p.action.kind)) this.completeAction(p);
+    }
+
+    // 의식
+    if (this.ritualOpen) {
+      const alive = this.aliveHumans().filter(h => h.hidden === null);
+      const need = Math.max(1, Math.min(C.RITUAL_MIN_PEOPLE, this.aliveHumans().length));
+      const on = alive.filter(h => h.action && h.action.kind === 'ritual').length;
+      if (on >= need) this.ritual += dt;
+      else this.ritual = Math.max(0, this.ritual - dt * C.RITUAL_DECAY_PER_S);
+      if (this.ritual >= C.RITUAL_HOLD_S) return this.finish('human', 'ritual');
+    }
+
+    // 역병
+    if (this.sab.plague) {
+      if (this.sab.herbsHave >= C.PLAGUE_HERBS) {
+        const need = Math.max(1, Math.min(C.CURE_MIN_PEOPLE, this.aliveHumans().length));
+        const on = this.aliveHumans().filter(h => h.action && h.action.kind === 'cure').length;
+        if (on >= need) this.sab.cure += dt;
+        else this.sab.cure = Math.max(0, this.sab.cure - dt * 0.5);
+        if (this.sab.cure >= C.CURE_HOLD_S) {
+          this.sab.plague = false; this.sab.cure = 0; this.sab.herbs = [];
+          for (const h of this.humans()) if (h.action && h.action.kind === 'cure') h.action = null;
+          this.ev({ kind: 'sabResolved', sab: 'plague' });
+        }
+      }
+      if (this.sab.plague) {
+        for (const h of this.aliveHumans()) {
+          if (t >= h.coughAt) {
+            this.sound('cough', h.x, h.y, 0.9);
+            h.coughAt = t + (C.COUGH_MIN_S + this.rnd() * (C.COUGH_MAX_S - C.COUGH_MIN_S)) * 1000;
+          }
+        }
+      }
+    }
+
+    // 14번: 갇힌 사람이 창귀가 되는 규칙(기본 꺼짐)
+    if (C.JAILED_TURN_GHOST_S > 0) {
+      for (const h of this.humans()) {
+        if (h.jailed && t - h.jailedAt > C.JAILED_TURN_GHOST_S * 1000) {
+          h.role = 'ghost'; h.jailed = false; h.ability = null;
+          const st = M.ghostStart(0);
+          this.teleport(h, st[0], st[1]);
+          this.ev({ kind: 'roleChange', id: h.id, role: 'ghost' });
+        }
+      }
+    }
+
+    // 마지막 종소리
+    const rem = this.remaining;
+    if (rem <= C.FINAL_BELL_S && t >= this.nextBellAt) {
+      this.ev({ kind: 'sound', name: 'finalBell', gain: 1 });
+      this.nextBellAt = t + C.FINAL_BELL_EVERY_S * 1000;
+    }
+
+    // 승패
+    if (this.humans().length > 0 && this.aliveHumans().length === 0) {
+      // 남은 사람이 모두 갇혔으면 창귀 승리(나간 사람만 남은 경우도 포함)
+      const anyJailed = this.humans().some(h => h.jailed);
+      return this.finish('ghost', anyJailed ? 'allCaught' : 'allGone');
+    }
+    if (rem <= 0) return this.finish('ghost', 'dawn');
+
+    this.tickMs = Number(process.hrtime.bigint() - t0) / 1e6;
+  }
+
+  finish(winner, reason) {
+    if (this.over) return;
+    this.over = true;
+    this.stats.endedAt = now();
+    const humans = this.humans();
+    this.endInfo = {
+      winner, reason,
+      stats: {
+        placed: this.tools.filter(t => t.state === 'placed').length,
+        catches: this.stats.catches, rescues: this.stats.rescues,
+        seconds: Math.round(this.elapsed),
+        survivors: humans.filter(h => !h.jailed && !h.away).length, humans: humans.length,
+      },
+    };
+    this.io.broadcast({ t: 'end', ...this.endInfo });
+    if (this.room && this.room.onMatchEnd) this.room.onMatchEnd(winner, reason);
+  }
+
+  // ------------------------------------------------------------ 스냅샷
+  snapshotFor(id) {
+    const me = this.ps.get(id);
+    const viewerGhost = me && me.role === 'ghost';
+    const t = now();
+    const players = [];
+    for (const p of this.ps.values()) {
+      const e = { id: p.id, r: p.role === 'ghost' ? 1 : 0, yaw: r2(p.yaw), pi: r2(p.pitch), run: p.run ? 1 : 0 };
+      const concealed = p.role === 'human' && p.hidden !== null && viewerGhost;
+      if (p.hidden !== null) e.h = 1;
+      if (p.jailed) e.j = 1;
+      if (p.away) e.a = 1;
+      if (p.carry.length) e.c = p.carry.slice();
+      if (p.z > 0.02) e.z = r2(p.z);
+      if (!concealed || p.id === id) { e.x = r2(p.x); e.y = r2(p.y); }
+      players.push(e);
+    }
+    const s = {
+      t: 'snap',
+      st: t,
+      rem: Math.round(this.remaining * 10) / 10,
+      el: Math.round(this.elapsed * 10) / 10,
+      players,
+      tools: this.tools.map(tl => {
+        // 함정 풀기로 옮겨진 도구는 따로 알리지 않는다(빛은 6m 안에서만 보이므로 멀리서는 모른다)
+        return { s: tl.state === 'ground' ? 0 : tl.state === 'carried' ? 1 : 2, x: r2(tl.x), y: r2(tl.y), by: tl.by };
+      }),
+      lamps: this.lamps.map(v => (v ? 1 : 0)),
+      ritual: this.ritualOpen ? Math.round((this.ritual / C.RITUAL_HOLD_S) * 100) / 100 : -1,
+      sab: {
+        lamps: this.sab.lamps ? 1 : 0,
+        plague: this.sab.plague ? 1 : 0,
+        herbs: this.sab.herbs.map(h => [h.x, h.y, h.taken ? 1 : 0]),
+        have: this.sab.herbsHave,
+        cure: Math.round((this.sab.cure / C.CURE_HOLD_S) * 100) / 100,
+      },
+      tick: Math.round(this.tickMs * 100) / 100,
+      intro: this.inIntro ? Math.round((this.introUntil - t) / 100) / 10 : 0,
+      wake: Math.max(0, Math.round((this.startedAt + this.ghostDelayS * 1000 - t) / 100) / 10),
+      ready: this.inIntro ? [[...this.ps.values()].filter(q => !q.bot && q.ready).length, [...this.ps.values()].filter(q => !q.bot && !q.away).length] : undefined,
+    };
+    if (me) {
+      const m = { tp: me.tp };
+      if (me.action) {
+        const hold = this.holdTime(me.action.kind);
+        m.act = { k: me.action.kind, p: me.action.kind === 'ritual' ? this.ritual / C.RITUAL_HOLD_S : me.action.kind === 'cure' ? this.sab.cure / C.CURE_HOLD_S : me.action.t / hold };
+      }
+      if (me.hidden !== null) m.hid = me.hidden;
+      if (me.role === 'ghost') {
+        if (me.ability) m.ab = { k: me.ability.kind, cd: Math.max(0, (me.ability.readyAt - t) / 1000), u: me.ability.uses === Infinity ? -1 : me.ability.uses };
+        m.sab = { cd: Math.max(0, (this.sab.readyAt - t) / 1000), lamps: C.SABOTAGE_USES - this.sab.used.lamps, plague: C.SABOTAGE_USES - this.sab.used.plague };
+        m.left = this.aliveHumans().length;
+        if (t < this.revealUntil) {
+          m.reveal = this.aliveHumans().map(h => [r2(h.x), r2(h.y)]);
+        }
+      } else {
+        m.sig = Math.max(0, (me.signalReadyAt - t) / 1000);
+      }
+      s.me = m;
+    }
+    return s;
+  }
+}

@@ -1,0 +1,296 @@
+// 그믐골 서버: 정적 파일 + WebSocket(/ws) 중계, 방 관리, 20Hz 게임 루프.
+import express from 'express';
+import http from 'node:http';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { WebSocketServer } from 'ws';
+import { CONFIG as C } from './server/config.js';
+import { Match } from './server/rules.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = Number(process.env.PORT) || 3000;
+
+// ------------------------------------------------------------------ HTTP
+const app = express();
+app.get('/health', (_req, res) => res.type('text').send('ok'));
+app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three/build')));
+app.use('/vendor/three-addons', express.static(path.join(__dirname, 'node_modules/three/examples/jsm')));
+const SHARED = { 'map.js': 'server/map.js', 'config.js': 'server/config.js' };
+app.get('/shared/:f', (req, res) => {
+  const f = SHARED[req.params.f];
+  if (!f) return res.status(404).end();
+  res.type('application/javascript').sendFile(path.join(__dirname, f));
+});
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
+
+const server = http.createServer(app);
+const wss = new WebSocketServer({ server, path: '/ws' });
+
+// ------------------------------------------------------------------ 방
+/** @type {Map<string, Room>} */
+const rooms = new Map();
+const tokens = new Map(); // token -> {code, id}
+
+function makeCode() {
+  for (;;) {
+    let s = '';
+    for (let i = 0; i < C.ROOM_CODE_LEN; i++) s += C.ROOM_CODE_CHARS[crypto.randomInt(C.ROOM_CODE_CHARS.length)];
+    if (!rooms.has(s)) return s;
+  }
+}
+const newId = () => crypto.randomBytes(4).toString('hex');
+const newToken = () => crypto.randomBytes(16).toString('hex');
+
+class Room {
+  constructor(code) {
+    this.code = code;
+    this.players = new Map(); // id -> {id,name,token,ws,joinedAt,connected,discAt}
+    this.hostId = null;
+    this.state = 'lobby'; // lobby | play | end
+    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S };
+    this.match = null;
+    this.emptySince = null;
+    this.result = null;
+  }
+  send(id, msg) {
+    const p = this.players.get(id);
+    if (p && p.ws && p.ws.readyState === 1) p.ws.send(JSON.stringify(msg));
+  }
+  broadcast(msg, filter) {
+    const s = JSON.stringify(msg);
+    for (const p of this.players.values()) {
+      if (filter && !filter(p.id)) continue;
+      if (p.ws && p.ws.readyState === 1) p.ws.send(s);
+    }
+  }
+  roomMsg() {
+    return {
+      t: 'room', code: this.code, host: this.hostId, state: this.state, settings: this.settings,
+      players: [...this.players.values()].sort((a, b) => a.joinedAt - b.joinedAt)
+        .map(p => ({ id: p.id, name: p.name, connected: p.connected })),
+      result: this.result,
+    };
+  }
+  sendRoom() { this.broadcast(this.roomMsg()); }
+  pickHost() {
+    const list = [...this.players.values()].filter(p => p.connected).sort((a, b) => a.joinedAt - b.joinedAt);
+    const any = [...this.players.values()].sort((a, b) => a.joinedAt - b.joinedAt);
+    this.hostId = (list[0] || any[0] || {}).id || null;
+  }
+  remove(id) {
+    const p = this.players.get(id);
+    if (!p) return;
+    tokens.delete(p.token);
+    this.players.delete(id);
+    if (this.match) this.match.markGone(id);
+    if (this.hostId === id) this.pickHost();
+    this.sendRoom();
+  }
+  start() {
+    const seed = this.settings.seed != null ? this.settings.seed : crypto.randomInt(1, 2 ** 31);
+    const players = [...this.players.values()].filter(p => p.connected).map(p => ({ id: p.id, name: p.name }));
+    this.match = new Match(this, players, { ...this.settings, seed }, {
+      send: (id, m) => this.send(id, m),
+      broadcast: (m, f) => this.broadcast(m, f),
+      connected: (id) => { const p = this.players.get(id); return !!(p && p.connected); },
+    });
+    this.state = 'play';
+    this.result = null;
+    for (const p of this.players.values()) this.send(p.id, this.match.startPayload(p.id));
+    this.sendRoom();
+  }
+  onMatchEnd(winner, reason) {
+    this.state = 'end';
+    this.result = this.match && this.match.endInfo ? this.match.endInfo : { winner, reason };
+    this.sendRoom();
+  }
+  backToLobby() {
+    this.match = null;
+    this.state = 'lobby';
+    this.result = null;
+    for (const p of [...this.players.values()]) if (!p.connected) { tokens.delete(p.token); this.players.delete(p.id); }
+    this.pickHost();
+    this.sendRoom();
+  }
+}
+
+// ------------------------------------------------------------------ WebSocket
+function sendWs(ws, msg) { if (ws.readyState === 1) ws.send(JSON.stringify(msg)); }
+
+function attach(ws, room, p) {
+  p.ws = ws; p.connected = true; p.discAt = null; p.goneMarked = false;
+  ws.ctx = { code: room.code, id: p.id };
+  room.emptySince = null;
+  sendWs(ws, { t: 'joined', code: room.code, id: p.id, token: p.token });
+  room.sendRoom();
+  if (room.match && room.state !== 'lobby') {
+    room.match.markBack(p.id);
+    sendWs(ws, room.match.startPayload(p.id));
+    if (room.state === 'end' && room.result) sendWs(ws, { t: 'end', ...room.result });
+  }
+}
+
+function cleanName(n) {
+  const s = String(n || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, C.NAME_MAX);
+  return s;
+}
+
+wss.on('connection', (ws) => {
+  ws.isAlive = true;
+  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('message', (data) => {
+    let m;
+    try { m = JSON.parse(data); } catch { return; }
+    if (!m || typeof m.t !== 'string') return;
+    try { handle(ws, m); } catch (e) { console.error('message error', m.t, e); }
+  });
+  ws.on('close', () => {
+    const ctx = ws.ctx;
+    if (!ctx) return;
+    const room = rooms.get(ctx.code);
+    const p = room && room.players.get(ctx.id);
+    if (p && p.ws === ws) {
+      p.connected = false; p.ws = null; p.discAt = Date.now();
+      room.sendRoom();
+    }
+  });
+});
+
+function handle(ws, m) {
+  if (m.t === 'rtt') return sendWs(ws, { t: 'rtt', c: m.c });
+
+  if (m.t === 'resume') {
+    const rec = tokens.get(String(m.token || ''));
+    const room = rec && rooms.get(rec.code);
+    const p = room && room.players.get(rec.id);
+    if (!p) return sendWs(ws, { t: 'error', code: 'resume_failed' });
+    return attach(ws, room, p);
+  }
+
+  if (m.t === 'create' || m.t === 'join') {
+    if (ws.ctx) return;
+    const name = cleanName(m.name);
+    if (!name) return sendWs(ws, { t: 'error', code: 'bad_name' });
+    let room;
+    if (m.t === 'create') {
+      room = new Room(makeCode());
+      rooms.set(room.code, room);
+    } else {
+      room = rooms.get(String(m.code || '').toUpperCase().trim());
+      if (!room) return sendWs(ws, { t: 'error', code: 'no_room' });
+      // 같은 토큰이면 이어서 하기
+      const rec = m.token && tokens.get(m.token);
+      if (rec && rec.code === room.code && room.players.has(rec.id)) return attach(ws, room, room.players.get(rec.id));
+      if (room.state !== 'lobby') return sendWs(ws, { t: 'error', code: 'started' });
+      if (room.players.size >= room.settings.maxPlayers) return sendWs(ws, { t: 'error', code: 'full', max: room.settings.maxPlayers });
+    }
+    const p = { id: newId(), name, token: newToken(), ws: null, joinedAt: Date.now() + Math.random(), connected: true, discAt: null };
+    room.players.set(p.id, p);
+    tokens.set(p.token, { code: room.code, id: p.id });
+    if (!room.hostId) room.hostId = p.id;
+    return attach(ws, room, p);
+  }
+
+  const ctx = ws.ctx;
+  if (!ctx) return;
+  const room = rooms.get(ctx.code);
+  if (!room) return;
+  const me = room.players.get(ctx.id);
+  if (!me || me.ws !== ws) return;
+  const isHost = room.hostId === me.id;
+
+  switch (m.t) {
+    case 'settings': {
+      if (!isHost || room.state !== 'lobby') return;
+      const s = m.settings || {};
+      const d = Number(s.duration);
+      if (C.ROUND_CHOICES.includes(d) || (process.env.GMG_ALLOW_SHORT === '1' && d >= 10 && d <= 3600)) room.settings.duration = d;
+      if (s.ghosts === 'auto' || C.GHOST_CHOICES.includes(Number(s.ghosts))) room.settings.ghosts = s.ghosts === 'auto' ? 'auto' : Number(s.ghosts);
+      if (C.GHOST_DELAY_CHOICES.includes(Number(s.ghostDelay))) room.settings.ghostDelay = Number(s.ghostDelay);
+      const mp = Number(s.maxPlayers);
+      if (Number.isInteger(mp) && mp >= 2 && mp <= C.MAX_PLAYERS_LIMIT) room.settings.maxPlayers = mp;
+      if (typeof s.bots === 'boolean') room.settings.bots = s.bots;
+      if (s.seed === null || (Number.isInteger(s.seed) && s.seed > 0)) room.settings.seed = s.seed;
+      room.sendRoom();
+      return;
+    }
+    case 'start': {
+      if (!isHost || room.state !== 'lobby') return;
+      const n = [...room.players.values()].filter(p => p.connected).length;
+      if (n < (room.settings.bots ? 1 : C.MIN_PLAYERS)) return sendWs(ws, { t: 'error', code: 'need_players' });
+      room.start();
+      return;
+    }
+    case 'restart': {
+      if (!isHost || room.state !== 'end') return;
+      room.backToLobby();
+      return;
+    }
+    case 'leave': {
+      room.remove(me.id);
+      ws.ctx = null;
+      sendWs(ws, { t: 'left' });
+      return;
+    }
+    case 'pos': if (room.match && room.state === 'play') room.match.onPos(me.id, m); return;
+    case 'interact': if (room.match && room.state === 'play') room.match.onInteract(me.id, m); return;
+    case 'ability': if (room.match && room.state === 'play') room.match.onAbility(me.id, m); return;
+    case 'ping': if (room.match && room.state === 'play') room.match.onPing(me.id, m); return;
+    case 'ready': if (room.match && room.state === 'play') room.match.onReady(me.id); return;
+  }
+}
+
+// ------------------------------------------------------------------ 루프
+let last = Date.now();
+setInterval(() => {
+  const t = Date.now();
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  for (const room of rooms.values()) {
+    if (room.match && room.state === 'play') {
+      room.match.tick(dt);
+      if (room.state === 'play') for (const p of room.players.values()) {
+        if (p.connected) room.send(p.id, room.match.snapshotFor(p.id));
+      }
+    }
+  }
+}, 1000 / C.TICK_HZ);
+
+// 끊긴 자리 정리, 빈 방 삭제
+setInterval(() => {
+  const t = Date.now();
+  for (const [code, room] of rooms) {
+    for (const p of [...room.players.values()]) {
+      if (!p.connected && p.discAt && t - p.discAt > C.RECONNECT_GRACE_S * 1000) {
+        if (room.state === 'lobby') room.remove(p.id);
+        else if (room.match && !p.goneMarked) {
+          p.goneMarked = true;
+          room.match.markGone(p.id);
+          if (room.hostId === p.id) { room.pickHost(); room.sendRoom(); }
+        }
+      }
+    }
+    const connected = [...room.players.values()].some(p => p.connected);
+    if (!connected) {
+      if (!room.emptySince) room.emptySince = t;
+      else if (t - room.emptySince > C.EMPTY_ROOM_TTL_S * 1000) {
+        for (const p of room.players.values()) tokens.delete(p.token);
+        rooms.delete(code);
+      }
+    }
+  }
+}, 1000);
+
+// 연결 유지 ping
+setInterval(() => {
+  for (const ws of wss.clients) {
+    if (!ws.isAlive) { ws.terminate(); continue; }
+    ws.isAlive = false;
+    ws.ping();
+  }
+}, C.HEARTBEAT_MS);
+
+server.listen(PORT, () => {
+  console.log(`그믐골 서버: http://localhost:${PORT}  (WebSocket /ws)`);
+});

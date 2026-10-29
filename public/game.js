@@ -1,0 +1,948 @@
+// 그믐골 게임 화면: Three.js 장면, 입력, 충돌, 보간, 렌더, 연출.
+import * as THREE from 'three';
+import * as M from '/shared/map.js';
+import { CONFIG as C } from '/shared/config.js';
+import * as A from './assets.js';
+import { createWorld } from './world.js';
+import { makeRenderer, View, getQuality } from './post.js';
+import { SHOTS, shotCamera, TOUR_LABELS } from './cinema.js';
+import { Minimap } from './minimap.js';
+import { setVar } from './i18n.js';
+import { ui } from './ui.js';
+import { t } from './i18n.js';
+
+const TAU = Math.PI * 2;
+const lerp = (a, b, k) => a + (b - a) * k;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const angLerp = (a, b, k) => { let d = ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI; return a + d * k; };
+const PING_ICON = { here: '◎', ghost: '⚠', tool: '◆', run: '»', behind: '↺' };
+
+export class Game {
+  constructor({ net, audio, start, code, getHost, debug, onLeaveRequest, onIntroEnd, hints, onHelp }) {
+    this.hints = hints || { trigger() {} };
+    this.onHelp = onHelp;
+    this.onIntroEnd = onIntroEnd;
+    this.quality = getQuality();
+    this.net = net;
+    this.audio = audio;
+    this.code = code;
+    this.getHost = getHost;
+    this.debug = debug;
+    this.onLeaveRequest = onLeaveRequest;
+    this.over = false;
+    this.disposed = false;
+    this.applyStart(start);
+
+    this.keys = new Set();
+    this.holding = null;
+    this.focus = null;
+    this.pings = [];
+    this.markers = [];
+    this.spectateIdx = -1;
+    this.lastSend = 0;
+    this.offset = null;
+    this.fps = 0;
+    this.clock = new THREE.Clock();
+    this.stepAcc = 0;
+
+    this.initRenderer();
+    this.buildWorld();
+    this.minimap = new Minimap(this);
+    this.buildTourLabels();
+    this.bindInput();
+    ui.buildTools();
+    ui.menuControls(this.me.role);
+    this.updateRoleHud();
+    this.loop = this.loop.bind(this);
+    requestAnimationFrame(this.loop);
+  }
+
+  // ============================================================ 시작 정보
+  applyStart(s) {
+    this.seed = s.seed;
+    this.duration = s.duration;
+    this.elapsedAtStart = s.elapsed || 0;
+    this.ghostDelay = s.ghostDelay || C.GHOST_DELAY_S;
+    setVar('delay', this.ghostDelay);
+    this.introLeft = s.intro || 0;
+    this.introActive = this.introLeft > 0.5;
+    this.shot = 0; this.shotStart = performance.now();
+    this.outro = null;
+    this.localStart = performance.now();
+    this.col = M.buildColliders(this.seed);
+    this.me = {
+      id: s.you, role: s.role, ability: s.ability,
+      x: s.me ? s.me.x : 58, y: s.me ? s.me.y : 116,
+      yaw: s.me ? s.me.yaw : 0, pitch: 0, tp: s.me ? s.me.tp : 0,
+      hidden: null, jailed: false, bob: 0, z: 0, vz: 0,
+    };
+    this.roster = new Map();
+    for (const p of s.players) this.roster.set(p.id, p);
+    this.snap = null;
+    this.tools = s.tools.map(tl => ({ s: 0, x: tl.x, y: tl.y, by: null }));
+  }
+
+  // 같은 화면을 다시 쓰는 재접속(start를 또 받음)
+  restartFrom(s) {
+    this.applyStart(s);
+    this.over = false;
+    for (const r of this.remotes.values()) this.scene.remove(r.obj);
+    this.remotes.clear();
+    ui.menuControls(this.me.role);
+    this.updateRoleHud();
+  }
+
+  // ============================================================ 렌더러
+  initRenderer() {
+    const el = document.getElementById('game');
+    this.renderer = makeRenderer(el, this.quality);
+    this.canvas = this.renderer.domElement;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.05, 700);
+    this.scene.add(this.camera);
+    this.view = new View(this.renderer, this.scene, this.camera, this.quality);
+  }
+
+  // ============================================================ 마을 만들기(world.js)
+  buildWorld() {
+    const W = createWorld(this.scene, this.seed, { quality: this.quality });
+    this.world = W;
+    this.hemi = W.hemi;
+    this.lamps = W.lamps;
+    this.toolObjs = W.toolObjs;
+    this.herbObjs = W.herbObjs;
+    this.ritualRing = W.ritualRing;
+    this.groundPlane = W.groundPlane;
+    this.treeCount = W.treeCount;
+    this.tools.forEach((tl, i) => { this.toolObjs[i].visible = true; this.toolObjs[i].position.set(tl.x, 0, tl.y); });
+
+    // 내 등불(카메라에 붙는다)
+    this.lantern = new THREE.PointLight(A.COLORS.lantern, A.COLORS.lanternPower, C.LANTERN_RADIUS, 1.15);
+    this.lantern.position.set(0.28, -0.3, -0.35);
+    this.camera.add(this.lantern);
+    // 손에 든 청사초롱(화면 오른쪽 아래에 윗부분만 보인다)
+    const lm = new THREE.Group();
+    const lb = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.07, 12), new THREE.MeshBasicMaterial({ color: 0xffc27a }));
+    const lt = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.018, 12), new THREE.MeshBasicMaterial({ color: 0x9a2e24 }));
+    lt.position.y = 0.04;
+    const lbo = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.014, 12), new THREE.MeshBasicMaterial({ color: 0x2a3e78 }));
+    lbo.position.y = -0.038;
+    const lh = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.003, 4, 10, Math.PI), new THREE.MeshBasicMaterial({ color: 0x1a120c }));
+    lh.position.y = 0.055;
+    lm.add(lb, lt, lbo, lh);
+    lm.position.set(0.24, -0.27, -0.55);
+    this.lanternMesh = lm;
+    this.camera.add(lm);
+
+    // 이야기 장면용 창귀(당산나무 아래)
+    this.phantom = A.makeGhostModel();
+    this.phantom.position.set(52.2, 0, 72.4);
+    this.phantom.rotation.y = 2.4;
+    this.phantom.visible = false;
+    this.scene.add(this.phantom);
+
+    this.remotes = new Map();
+  }
+
+  // ============================================================ 원격 플레이어
+  remoteFor(id) {
+    let r = this.remotes.get(id);
+    if (r) return r;
+    const info = this.roster.get(id) || { name: '?', role: 'human' };
+    const obj = info.role === 'ghost' ? A.makeGhostModel() : A.makeHumanModel();
+    const label = A.textSprite(info.name, { height: 0.26 });
+    label.position.y = info.role === 'ghost' ? 2.35 : 2.0;
+    obj.add(label);
+    obj.visible = false;
+    this.scene.add(obj);
+    r = { id, role: info.role, name: info.name, obj, label, buf: [], vis: 0, x: 0, y: 0, yaw: 0, pitch: 0, run: 0, known: false, lastStepX: null, lastStepY: null, hidden: false, jailed: false };
+    this.remotes.set(id, r);
+    return r;
+  }
+
+  // ============================================================ 입력
+  bindInput() {
+    this._kd = (e) => this.onKey(e, true);
+    this._ku = (e) => this.onKey(e, false);
+    this._mm = (e) => {
+      if (document.pointerLockElement !== this.canvas) return;
+      const s = 0.0022;
+      this.me.yaw -= e.movementX * s;
+      this.me.pitch = clamp(this.me.pitch - e.movementY * s, -1.45, 1.45);
+    };
+    this._plc = () => {
+      const locked = document.pointerLockElement === this.canvas;
+      if (locked) { ui.hide('clickToPlay'); ui.hide('menu'); }
+      else if (!this.over && !this.disposed) {
+        this.keys.clear();
+        this.releaseHold();
+        if (!ui.visible('intro')) ui.show('menu');
+      }
+    };
+    document.addEventListener('keydown', this._kd);
+    document.addEventListener('keyup', this._ku);
+    document.addEventListener('mousemove', this._mm);
+    document.addEventListener('pointerlockchange', this._plc);
+    this._blur = () => { this.keys.clear(); this.releaseHold(); };
+    window.addEventListener('blur', this._blur);
+  }
+
+  lock() {
+    this.audio.init();
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
+    if (p && p.catch) p.catch(() => {});
+  }
+
+  onKey(e, down) {
+    if (this.over || this.disposed) return;
+    if (e.target && e.target.tagName === 'INPUT' && e.target.offsetParent !== null) return;
+    const code = e.code;
+    const locked = document.pointerLockElement === this.canvas;
+    if (code === 'Tab' || code === 'Space') e.preventDefault();
+    if (!locked) return;
+    if (ui.visible('clueBox') && down) { ui.hide('clueBox'); if (code !== 'KeyE') return; }
+    if (down) {
+      if (e.repeat) return;
+      this.keys.add(code);
+      const H = this.me.role === 'human';
+      // 숨어 있을 때: E나 이동 키로 나온다
+      if (this.me.hidden !== null && (code === 'KeyE' || ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(code))) {
+        this.net.send({ t: 'interact', kind: 'unhide', phase: 'start' });
+        return;
+      }
+      if (code === 'KeyH') { this.onHelp && this.onHelp(); return; }
+      if (code === 'Space') { this.jump(); return; }
+      if (code === 'KeyM') { this.minimap.toggleBig(); return; }
+      if (code === 'KeyE') this.pressE();
+      else if (code === 'KeyQ' && !H) this.useAbility(this.me.ability);
+      else if (code === 'KeyF' && !H) this.useAbility('sabLamps');
+      else if (code === 'KeyG' && !H) this.useAbility('sabPlague');
+      else if (code === 'KeyR' && H && this.me.jailed) this.net.send({ t: 'interact', kind: 'signal', phase: 'start' });
+      else if (code === 'Tab' && H && this.me.jailed) this.cycleSpectate();
+      else if (H && /^Digit[1-5]$/.test(code) && !this.me.jailed) this.sendPing(C.PING_KINDS[+code.slice(5) - 1]);
+    } else {
+      this.keys.delete(code);
+      if (code === 'KeyE') this.releaseHold();
+    }
+  }
+
+  // 점프: 땅에 있을 때만. 숨어 있거나 이야기 중에는 안 됨. 깨어나기 전 창귀도 안 됨
+  jump() {
+    const me = this.me;
+    if (this.introActive || me.hidden !== null || me.z > 0.01) return;
+    if (me.role === 'ghost' && this.wakeLeft > 0) return;
+    me.vz = C.JUMP_SPEED;
+    this.hints.trigger('jump');
+  }
+
+  pressE() {
+    const f = this.focus;
+    if (!f) return;
+    if (f.kind === 'hide' || f.kind === 'clue') {
+      this.net.send({ t: 'interact', kind: f.kind, id: f.id, phase: 'start' });
+      return;
+    }
+    this.holding = { kind: f.kind, id: f.id, start: performance.now() };
+    this.net.send({ t: 'interact', kind: f.kind, id: f.id, phase: 'start' });
+  }
+  releaseHold() {
+    if (!this.holding) return;
+    this.net.send({ t: 'interact', kind: this.holding.kind, phase: 'stop' });
+    this.holding = null;
+  }
+
+  // 시선이 닿는 땅 위의 점(최대 거리)
+  aimPoint(maxDist) {
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const hit = new THREE.Vector3();
+    if (ray.ray.intersectPlane(this.groundPlane, hit)) {
+      const d = Math.hypot(hit.x - this.me.x, hit.z - this.me.y);
+      if (d <= maxDist) return [hit.x, hit.z];
+    }
+    const k = Math.min(maxDist, 15);
+    return [this.me.x - Math.sin(this.me.yaw) * k, this.me.y - Math.cos(this.me.yaw) * k];
+  }
+
+  useAbility(kind) {
+    if (!kind) return;
+    const m = { t: 'ability', kind };
+    if (kind === 'lure') { const [x, y] = this.aimPoint(C.LURE_RANGE); m.x = x; m.y = y; }
+    this.net.send(m);
+  }
+
+  sendPing(kind) {
+    const [x, y] = this.aimPoint(30);
+    this.net.send({ t: 'ping', kind, x, y });
+  }
+
+  cycleSpectate() {
+    const alive = [...this.remotes.values()].filter(r => r.role === 'human' && !r.jailed && !r.hidden && r.known && !r.away);
+    if (!alive.length) { this.spectateIdx = -1; return; }
+    this.spectateIdx = (this.spectateIdx + 1) % (alive.length + 1);
+    if (this.spectateIdx === alive.length) this.spectateIdx = -1;
+    this.spectateId = this.spectateIdx >= 0 ? alive[this.spectateIdx].id : null;
+  }
+
+  // ============================================================ 네트워크 수신
+  onSnap(s) {
+    const nowL = Date.now();
+    const sample = s.st - nowL;
+    if (this.offset === null || sample > this.offset) this.offset = sample;
+    else this.offset = this.offset * 0.995 + sample * 0.005;
+    this.snap = s;
+    this.tools = s.tools;
+    for (const e of s.players) {
+      if (e.id === this.me.id) {
+        this.me.jailed = !!e.j;
+        continue;
+      }
+      const r = this.remoteFor(e.id);
+      r.hidden = !!e.h; r.jailed = !!e.j; r.away = !!e.a;
+      if (e.r === 1 && r.role !== 'ghost') this.convertRemote(r, 'ghost');
+      if (e.x === undefined) { r.known = false; r.buf.length = 0; continue; }
+      if (!r.known) { r.buf.length = 0; r.x = e.x; r.y = e.y; }
+      r.known = true;
+      r.buf.push({ t: s.st, x: e.x, y: e.y, yaw: e.yaw, pi: e.pi, run: e.run, z: e.z || 0 });
+      if (r.buf.length > 30) r.buf.shift();
+    }
+    const me = s.me || {};
+    const wasHidden = this.me.hidden;
+    this.me.hidden = me.hid !== undefined ? me.hid : null;
+    if (wasHidden !== null && this.me.hidden === null) document.body.classList.remove('hiding');
+    if (this.me.hidden !== null) document.body.classList.add('hiding');
+    if (me.act) ui.setProgress(me.act.p); else ui.setProgress(null);
+    if (!me.act && this.holding && performance.now() - this.holding.start > 400) this.holding = null;
+    ui.setTools(s.tools, this.me.id);
+    if (this.me.role === 'ghost') ui.setGhostHud(me);
+    this.revealPts = me.reveal || null;
+    // 이전 상태와 비교해 등불, 약초
+    s.lamps.forEach((v, i) => { if (!!v !== this.lamps[i].on) this.world.setLamp(i, !!v); });
+    // 이야기 시간
+    const wasIntro = this.introActive;
+    this.introLeft = s.intro || 0;
+    this.introReady = s.ready || null;
+    this.wakeLeft = s.wake || 0;
+    if (wasIntro && this.introLeft <= 0) {
+      this.introActive = false;
+      for (const spr of Object.values(this.tourLabels)) spr.visible = false;
+      for (const c of this.candMarks) c.visible = false;
+      this.onIntroEnd && this.onIntroEnd();
+    }
+    this.herbObjs.forEach(h => (h.visible = false));
+    if (s.sab.plague) {
+      s.sab.herbs.forEach(([x, y, taken]) => {
+        const i = M.HERB_SPOTS.findIndex(([hx, hy]) => hx === x && hy === y);
+        if (i >= 0 && !taken) { this.herbObjs[i].visible = true; this.herbObjs[i].position.set(x, 0, y); }
+      });
+    }
+  }
+
+  convertRemote(r, role) {
+    this.scene.remove(r.obj);
+    this.remotes.delete(r.id);
+    const info = this.roster.get(r.id); if (info) info.role = role;
+  }
+
+  onEvent(m) {
+    const name = (id) => (this.roster.get(id) || {}).name || '?';
+    const H = this.me.role === 'human';
+    switch (m.kind) {
+      case 'teleport':
+        this.me.x = m.x; this.me.y = m.y; this.me.tp = m.tp;
+        break;
+      case 'sound':
+        if (m.x === undefined) this.audio.playSound(m.name, null, m.gain);
+        else this.audio.playSound(m.name, { x: m.x, y: 1.1, z: m.y }, m.gain);
+        if (m.name === 'roar') ui.toast(t('roar'), { dur: 3 });
+        break;
+      case 'ghostsWake':
+        this.audio.playSound('wake', null, 0.8);
+        ui.toast(t(H ? 'wake_human' : 'wake_ghost'), { warn: true, dur: 3.5 });
+        break;
+      case 'caught':
+        if (m.id !== this.me.id && H) this.hints.trigger('someoneJailed');
+        if (m.id === this.me.id) {
+          this.me.jailed = true;
+          this.hints.trigger('jailed');
+          ui.toast(t('youCaught'), { warn: true, dur: 3 });
+          ui.dim(0.85, 1500);
+          this.releaseHold();
+          this.spectateIdx = -1; this.spectateId = null;
+        } else {
+          ui.toast(t('lampOutName', { name: name(m.id) }), { dur: 3.5 });
+          ui.dim(0.45, 600);
+        }
+        this.audio.playSound('lampOff', null, 0.8);
+        break;
+      case 'rescued':
+        ui.toast(t('rescued', { name: name(m.id) }), { dur: 3 });
+        if (m.id === this.me.id) { this.spectateIdx = -1; this.spectateId = null; }
+        break;
+      case 'pickup':
+        if (m.by === this.me.id) this.hints.trigger('carrying');
+        if (H) ui.toast(t('picked', { name: name(m.by), tool: t('tool_' + M.TOOLS[m.tool].key) }), { dur: 2.5 });
+        break;
+      case 'placed':
+        ui.toast(t('placed', { tool: t('tool_' + M.TOOLS[m.tool].key) }), { dur: 2.5 });
+        break;
+      case 'ritualOpen':
+        this.hints.trigger('ritualOpen');
+        ui.toast(t('ritualOpen'), { warn: true, dur: 4 });
+        break;
+      case 'sabotage':
+        if (H) this.hints.trigger('sab_' + m.sab);
+        ui.toast(t('sab_' + m.sab), { warn: true, dur: C.SAB_WARN_S });
+        if (m.sab === 'plague' && H && m.herbs) {
+          for (const [x, y] of m.herbs) this.addMarker(x, y, '✚', '#9adf7a', C.SAB_WARN_S, 1.0);
+        }
+        break;
+      case 'sabResolved':
+        ui.toast(t('sabResolved_' + m.sab), { dur: 3 });
+        break;
+      case 'herb':
+        ui.toast(t('herbGot', { n: m.have }), { dur: 2 });
+        break;
+      case 'clue':
+        ui.show('clueBox');
+        clearTimeout(this._clueT);
+        this._clueT = setTimeout(() => ui.hide('clueBox'), 9000);
+        break;
+      case 'trapDone':
+        ui.toast(t('trapDone', { tool: t('tool_' + M.TOOLS[m.tool].key) }), { dur: 2.5 });
+        break;
+      case 'searchEmpty':
+        ui.toast(t('searchEmpty'), { dur: 1.5 });
+        break;
+      case 'signal':
+        if (m.by !== this.me.id) ui.toast(t('signal'), { dur: C.SIGNAL_SHOW_S });
+        this.addMarker(M.CAVE.rescue.x, M.CAVE.rescue.y, '🔔', '#e9e2d0', C.SIGNAL_SHOW_S, 2.4, true);
+        break;
+      case 'ping': {
+        const label = PING_ICON[m.ping] + ' ' + t('ping_' + m.ping);
+        this.addMarker(m.x, m.y, label, m.ping === 'ghost' || m.ping === 'behind' || m.ping === 'run' ? '#e6a08e' : '#e9e2d0', C.PING_SHOW_S, 1.2, false, name(m.by));
+        this.audio.playSound('ui', null, 0.6);
+        break;
+      }
+      case 'hidden':
+        document.body.classList.add('hiding');
+        this.me.hidden = m.spot;
+        break;
+      case 'actionDone':
+      case 'actionFail':
+        this.holding = null;
+        ui.setProgress(null);
+        break;
+      case 'abilityFail':
+        ui.toast(t({ cooldown: 'cooldown', used: 'used', noTool: 'noTool', active: 'active', asleep: 'asleep' }[m.why] || 'cooldown'), { dur: 1.5 });
+        break;
+      case 'abilityUsed':
+        this.audio.playSound('ui', null, 0.5);
+        break;
+      case 'roleChange':
+        if (m.id === this.me.id) { this.me.role = m.role; this.updateRoleHud(); }
+        else { const r = this.remotes.get(m.id); if (r) this.convertRemote(r, m.role); }
+        break;
+    }
+  }
+
+  // 3D 표시(핑, 신호, 약초 단서). 안개와 벽 너머로도 보인다.
+  addMarker(x, y, text, color, dur, h = 1.2, big = false, sub = '') {
+    const spr = A.textSprite(sub ? `${text}  ·  ${sub}` : text, { color, depthTest: false, height: 0.5, bg: 'rgba(7,9,15,.55)' });
+    spr.renderOrder = 10;
+    spr.position.set(x, h + 0.8, y);
+    this.scene.add(spr);
+    this.markers.push({ spr, until: performance.now() + dur * 1000, big });
+  }
+
+  updateRoleHud() {
+    const H = this.me.role === 'human';
+    ui.setRole(this.me.role);
+    document.body.classList.toggle('role-ghost', !H);
+    document.body.classList.toggle('role-human', H);
+    ui.$('ghostHud').classList.toggle('hidden', H);
+    ui.$('humanHud').classList.toggle('hidden', !H);
+    ui.$('toolsBar').classList.toggle('hidden', false);
+    ui.setHumanHud(H ? '1 ' + t('ping_here') + '  2 ' + t('ping_ghost') + '  3 ' + t('ping_tool') + '  4 ' + t('ping_run') + '  5 ' + t('ping_behind') : '');
+    this.lanternMesh.visible = H;
+  }
+
+  // 이야기 카드가 바뀌면 카메라 장면도 바꾼다
+  setShot(shot) {
+    this.shotObj = shot; this.shotStart = performance.now();
+    // 마을 둘러보기: 지금 장소의 이름표만 밝게, 물건 후보지 표시
+    const cur = shot && shot.tour;
+    for (const [key, spr] of Object.entries(this.tourLabels)) {
+      spr.visible = !!cur;
+      spr.material.opacity = key === cur ? 1 : 0.35;
+      const h = key === cur ? 1.1 : 0.7;
+      spr.scale.set(h * spr.userData.aspect, h, 1);
+    }
+    for (const c of this.candMarks) c.visible = !!(shot && shot.candidates);
+  }
+
+  buildTourLabels() {
+    this.tourLabels = {};
+    for (const [key, [x, y, h]] of Object.entries(TOUR_LABELS)) {
+      const spr = A.textSprite(t('tourName_' + key), { color: '#f2dcb0', depthTest: false, height: 0.8, bg: 'rgba(10,6,6,.6)' });
+      spr.position.set(x, h, y);
+      spr.renderOrder = 12;
+      spr.visible = false;
+      this.scene.add(spr);
+      this.tourLabels[key] = spr;
+    }
+    this.candMarks = M.TOOLS.flatMap(tl => tl.spots).map(([x, y]) => {
+      const g = A.glowSprite(0xffb050, 5, { depthTest: false });
+      g.position.set(x, 1.2, y); g.renderOrder = 12; g.visible = false;
+      this.scene.add(g);
+      return g;
+    });
+  }
+
+  end() {
+    this.over = true;
+    this.audio.stopGhostVoices();
+    ui.setFear(0);
+    // 끝 장면: 내 자리에서 천천히 하늘로 올라가며 마을을 내려다본다
+    const cx = this.camera.position.x, cz = this.camera.position.z;
+    this.outro = { start: performance.now(), shot: { dur: 26, path: 'crane', x: cx, y: cz, yaw: this.me.yaw } };
+    this.keys.clear();
+    this.releaseHold();
+    document.body.classList.remove('hiding');
+    if (document.pointerLockElement) document.exitPointerLock();
+    ui.setPrompt(null); ui.setProgress(null);
+  }
+
+  // ============================================================ 매 프레임
+  loop() {
+    if (this.disposed) return;
+    requestAnimationFrame(this.loop);
+    const dt = Math.min(0.2, this.clock.getDelta());
+    const now = performance.now();
+    this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+    if (!this.over) this.updateLocal(dt, now);
+    this.updateRemotes(now, dt);
+    this.updateWorldFx(now, dt);
+    this.updateCamera(now);
+    this.updateHud(now);
+    this.minimap.update(now);
+    this.view.render();
+    if (this.debug) this.drawDebug();
+  }
+
+  updateLocal(dt, now) {
+    const me = this.me;
+    if (this.introActive) { this.focus = null; return; }
+    const H = me.role === 'human';
+    const locked = document.pointerLockElement === this.canvas;
+    let mx = 0, mz = 0;
+    const frozen = !H && this.wakeLeft > 0;
+    // 점프(위아래만, 클라이언트에서 계산)
+    if (me.z > 0 || me.vz > 0) {
+      me.vz -= C.GRAVITY * dt;
+      me.z += me.vz * dt;
+      if (me.z <= 0) {
+        if (me.vz < -3) this.audio.playSound('land', { x: me.x, y: 0.1, z: me.y }, H ? 0.5 : 0.25);
+        me.z = 0; me.vz = 0;
+      }
+    }
+    if (locked && me.hidden === null && !frozen) {
+      if (this.keys.has('KeyW')) mz -= 1;
+      if (this.keys.has('KeyS')) mz += 1;
+      if (this.keys.has('KeyA')) mx -= 1;
+      if (this.keys.has('KeyD')) mx += 1;
+    }
+    const run = H && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !me.jailed;
+    let speed = H ? (run ? C.SPEED_RUN : C.SPEED_WALK) : C.SPEED_GHOST;
+    if (H && this.snap && this.snap.sab.plague && !me.jailed) speed *= C.PLAGUE_SPEED_MUL;
+    const len = Math.hypot(mx, mz);
+    const moving = len > 0;
+    if (moving) {
+      mx /= len; mz /= len;
+      const sin = Math.sin(me.yaw), cos = Math.cos(me.yaw);
+      // 앞(-Z)은 (-sin, -cos), 오른쪽은 (cos, -sin)
+      const dx = (mx * cos + mz * sin) * speed * dt;
+      const dy = (-mx * sin + mz * cos) * speed * dt;
+      // 프레임이 느려도 벽을 뚫지 않게 0.25m 이하로 나눠 움직인다
+      const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.25));
+      let nx = me.x, ny = me.y;
+      for (let i = 0; i < steps; i++) {
+        nx += dx / steps; ny += dy / steps;
+        if (me.jailed) [nx, ny] = M.clampJail(nx, ny, C.PLAYER_RADIUS);
+        else [nx, ny] = M.resolveMove(nx, ny, C.PLAYER_RADIUS, this.col, !H);
+      }
+      const moved = Math.hypot(nx - me.x, ny - me.y);
+      me.x = nx; me.y = ny;
+      me.bob += moved * (run ? 1.4 : 1.8);
+      this.stepAcc += moved;
+      const stride = H ? (run ? 1.7 : 1.3) : 1.9;
+      if (this.stepAcc > stride) {
+        this.stepAcc = 0;
+        this.audio.playSound(H ? 'step' : 'ghostStep', { x: me.x, y: 0.1, z: me.y }, H ? (run ? 0.35 : 0.18) : 0.15);
+      }
+    }
+    me.run = run && moving;
+    if (now - this.lastSend > 1000 / C.SEND_HZ) {
+      this.lastSend = now;
+      this.net.send({ t: 'pos', x: +me.x.toFixed(3), y: +me.y.toFixed(3), yaw: +me.yaw.toFixed(3), pitch: +me.pitch.toFixed(3), run: me.run, hidden: me.hidden !== null, tp: me.tp, z: +me.z.toFixed(2) });
+    }
+    this.findFocus();
+    if (this.focus) this.hints.trigger('focus_' + this.focus.kind);
+  }
+
+  findFocus() {
+    const me = this.me, s = this.snap;
+    let f = null;
+    if (!s || me.hidden !== null || this.over) { this.focus = null; return; }
+    const d = (x, y) => Math.hypot(x - me.x, y - me.y);
+    if (me.role === 'ghost') {
+      let best = C.SEARCH_RADIUS;
+      for (const sp of M.HIDING_SPOTS) { const dd = d(sp.x, sp.y); if (dd <= best) { best = dd; f = { kind: 'search', id: sp.id }; } }
+      this.focus = f; return;
+    }
+    if (me.jailed) { this.focus = null; return; }
+    const anyJailed = s.players.some(p => p.r === 0 && p.j && !p.a);
+    const carrying = s.tools.some(tl => tl.s === 1 && tl.by === me.id);
+    const dShrine = d(M.SHRINE.x, M.SHRINE.y);
+    if (anyJailed && d(M.CAVE.rescue.x, M.CAVE.rescue.y) <= M.CAVE.rescue.r) f = { kind: 'rescue', id: 0 };
+    else if (s.ritual >= 0 && dShrine <= C.RITUAL_RADIUS) f = { kind: 'ritual', id: 0 };
+    else if (carrying && dShrine <= C.PLACE_RADIUS) f = { kind: 'place', id: 0 };
+    if (!f) {
+      let best = C.PICKUP_RADIUS;
+      s.tools.forEach((tl, i) => { if (tl.s === 0) { const dd = d(tl.x, tl.y); if (dd <= best) { best = dd; f = { kind: 'pickup', id: i }; } } });
+    }
+    if (!f && s.sab.plague) {
+      s.sab.herbs.forEach(([x, y, taken], i) => { if (!taken && d(x, y) <= C.HERB_RADIUS) f = { kind: 'herb', id: i }; });
+      if (!f && s.sab.have >= C.PLAGUE_HERBS && d(M.WELL.x, M.WELL.y) <= C.CURE_RADIUS) f = { kind: 'cure', id: 0 };
+    }
+    if (!f) s.lamps.forEach((v, i) => { if (!v && d(M.LAMPS[i][0], M.LAMPS[i][1]) <= C.LAMP_RADIUS) f = { kind: 'lamp', id: i }; });
+    if (!f && d(M.CLUE.x, M.CLUE.y) <= C.CLUE_RADIUS) f = { kind: 'clue', id: 0 };
+    if (!f) {
+      let best = C.HIDE_RADIUS;
+      for (const sp of M.HIDING_SPOTS) { const dd = d(sp.x, sp.y); if (dd <= best) { best = dd; f = { kind: 'hide', id: sp.id }; } }
+    }
+    this.focus = f;
+  }
+
+  updateRemotes(now, dt) {
+    const renderT = Date.now() + (this.offset || 0) - C.INTERP_DELAY_MS;
+    const viewerGhost = this.me.role === 'ghost';
+    const cam = this.camera.position;
+    let nearestGhost = Infinity;
+    const lit = []; // 사람 등불 위치(창귀가 비치는지)
+    for (const r of this.remotes.values()) {
+      if (!r.known || !r.buf.length) { r.obj.visible = false; continue; }
+      // 보간
+      const b = r.buf;
+      let a = b[0], c = b[b.length - 1];
+      for (let i = 0; i < b.length - 1; i++) if (b[i].t <= renderT && b[i + 1].t >= renderT) { a = b[i]; c = b[i + 1]; break; }
+      const span = c.t - a.t;
+      const k = span > 0 ? clamp((renderT - a.t) / span, 0, 1) : 1;
+      const nx = lerp(a.x, c.x, k), ny = lerp(a.y, c.y, k);
+      const moved = Math.hypot(nx - r.x, ny - r.y);
+      r.x = nx; r.y = ny;
+      r.yaw = angLerp(a.yaw, c.yaw, k); r.pitch = lerp(a.pi, c.pi, k); r.run = c.run;
+      r.z = lerp(a.z || 0, c.z || 0, k);
+      r.obj.position.set(r.x, r.z, r.y);
+      r.obj.rotation.y = r.yaw;
+      // 발소리
+      if (moved > 0 && moved < 2) {
+        r.stepAcc = (r.stepAcc || 0) + moved;
+        const stride = r.role === 'ghost' ? 1.9 : r.run ? 1.7 : 1.3;
+        if (r.stepAcc > stride) {
+          r.stepAcc = 0;
+          if (r.role === 'ghost') this.audio.playSound('ghostStep', { x: r.x, y: 0.1, z: r.y }, 0.7);
+          else if (!r.hidden && !r.jailed) this.audio.playSound('step', { x: r.x, y: 0.1, z: r.y }, r.run ? 1.0 : 0.4);
+        }
+      }
+      if (r.role === 'human' && !r.hidden && !r.jailed && !r.away) lit.push([r.x, r.y]);
+      if (r.role === 'ghost') nearestGhost = Math.min(nearestGhost, Math.hypot(r.x - this.me.x, r.y - this.me.y));
+    }
+    if (this.me.role === 'human' && !this.me.jailed && this.me.hidden === null) lit.push([this.me.x, this.me.y]);
+    this.nearestGhost = nearestGhost;
+
+    for (const r of this.remotes.values()) {
+      if (!r.known) continue;
+      const d = Math.hypot(r.x - cam.x, r.y - cam.z);
+      const ud = r.obj.userData;
+      if (r.role === 'human') {
+        const show = !r.hidden && !r.away;
+        r.obj.visible = show;
+        if (!show) continue;
+        const dotRange = viewerGhost ? C.LANTERN_DOT_GHOST : C.LANTERN_DOT_HUMAN;
+        const dotOn = !r.jailed;
+        ud.dot.visible = dotOn && d < dotRange;
+        ud.dot.material.opacity = clamp((dotRange - d) / 4, 0, 1) * 0.9;
+        ud.lantern.visible = dotOn;
+        // 이름은 사람끼리, 가까울 때만. 갇힌 사람 이름은 흐리게
+        r.label.visible = !viewerGhost && d < 12;
+        r.label.material.opacity = r.jailed ? 0.3 : clamp((12 - d) / 3, 0, 1);
+      } else {
+        // 창귀: 사람 등불이 닿거나 가까울 때만 어슴푸레
+        let target;
+        if (viewerGhost) target = 0.55;
+        else {
+          let litBy = d < C.GHOST_VISIBLE_NEAR;
+          const lr = (this.snap && this.snap.sab.lamps ? C.LANTERN_RADIUS_DARK : C.LANTERN_RADIUS) * 0.7;
+          for (const [lx, ly] of lit) if (Math.hypot(lx - r.x, ly - r.y) < lr) { litBy = true; break; }
+          for (const L of this.lamps) if (L.on && Math.hypot(L.g.position.x - r.x, L.g.position.z - r.y) < 6) { litBy = true; break; }
+          target = litBy ? (d < 4 ? 0.88 : d < C.GHOST_VISIBLE_NEAR ? 0.75 : 0.5) : 0;
+        }
+        // 사람에게만 창귀 숨소리가 들린다(깨어난 뒤)
+        this.audio.ghostVoice(r.id, { x: r.x, y: 1.7 + r.z, z: r.y }, !viewerGhost && !this.introActive && !this.over && !(this.wakeLeft > 0) && d < 30);
+        r.vis = lerp(r.vis, target, 1 - Math.exp(-dt * 3));
+        r.obj.visible = r.vis > 0.01;
+        for (const m of ud.mats) m.opacity = r.vis;
+        ud.faceMat.opacity = Math.min(1, r.vis * 1.6);
+        r.label.visible = viewerGhost && d < 14;
+        r.label.material.opacity = 0.6;
+        if (r.obj.visible) A.animateGhost(r.obj, now / 1000 + r.x);
+      }
+    }
+  }
+
+  updateWorldFx(now, dt) {
+    const s = this.snap;
+    const me = this.me;
+    const H = me.role === 'human';
+    // 새벽: 하늘과 안개가 아주 천천히 밝아진다
+    const el = s ? s.el : this.elapsedAtStart + (now - this.localStart) / 1000;
+    const frac = clamp(el / this.duration, 0, 1);
+    const k = this.world.setDawn(frac);
+    this.frac = frac;
+    this.world.update(now / 1000, dt, this.camera);
+    if (this.introActive || this.outro) {
+      // 이야기 장면: 조금 더 멀리 보이게
+      this.world.setAmbient('cinema', 1.2);
+      this.scene.fog.density = 0.028;
+    } else if (H) {
+      this.world.setAmbient('play', 0.75 + 0.45 * k);
+      this.scene.fog.density = 0.05 - 0.012 * k;
+    } else {
+      // 창귀 시야: 조금 더 멀리, 푸르게
+      this.world.setAmbient('ghost', 0.95 + 0.4 * k);
+      this.scene.fog.density = 0.05;
+    }
+
+    // 내 등불
+    const dark = s && s.sab.lamps;
+    const spect = this.spectateId && this.remotes.get(this.spectateId);
+    const lanternOn = ((H && !me.jailed && me.hidden === null) || !!spect) && !this.introActive && !this.outro;
+    this.lantern.distance = dark ? C.LANTERN_RADIUS_DARK : C.LANTERN_RADIUS;
+    let inten = 0;
+    if (lanternOn) {
+      const tt = now / 1000;
+      const ng = spect ? Infinity : this.nearestGhost;
+      if (ng < C.LANTERN_SWAY_DIST) {
+        // 창귀가 가까우면 천천히 출렁이며 약간 어두워진다(1.1Hz, 깜빡임 없음)
+        const closeness = 1 - ng / C.LANTERN_SWAY_DIST;
+        inten = A.COLORS.lanternPower * (1 - 0.3 * closeness) * (1 + 0.16 * closeness * Math.sin(tt * TAU * 1.1));
+      } else inten = A.COLORS.lanternPower * (0.97 + 0.03 * Math.sin(tt * TAU * 0.5));
+      if (dark) inten *= 0.8;
+    }
+    this.lantern.intensity = inten;
+    // 창귀가 가까울수록: 심장 소리, 화면 가장자리가 어두워지고 붉어진다(서서히)
+    let fear = 0;
+    if (H && !me.jailed && !this.introActive && !this.over && !(this.wakeLeft > 0)) {
+      const ng = this.nearestGhost;
+      fear = clamp(1 - (ng - 3) / 15, 0, 1);
+    }
+    this.fear = lerp(this.fear || 0, fear, 1 - Math.exp(-dt * 1.5));
+    this.audio.setHeart(this.fear);
+    ui.setFear(this.fear);
+    if (this.fear > 0.35) this.hints.trigger('ghostNear');
+    this.lanternMesh.visible = H && !me.jailed && me.hidden === null && !spect && !this.introActive && !this.outro;
+    // 걸을 때 등불이 흔들림(2Hz 이하)
+    const sway = Math.sin(me.bob * 0.9);
+    this.lantern.position.set(0.28 + sway * 0.03, -0.3 + Math.abs(sway) * 0.02, -0.35);
+    this.lanternMesh.position.set(0.24 + sway * 0.008, -0.27 + Math.abs(sway) * 0.006, -0.55);
+    this.lanternMesh.rotation.z = sway * 0.08;
+
+    // 풀벌레: 창귀가 25m 안이면 끊긴다
+    if (H) {
+      const ng = this.nearestGhost;
+      if (ng < C.CRICKET_CUT_DIST) this.audio.setCrickets(false);
+      else if (ng > C.CRICKET_BACK_DIST) this.audio.setCrickets(true);
+    } else this.audio.setCrickets(true);
+
+    // 도구
+    const cam = this.camera.position;
+    this.tools.forEach((tl, i) => {
+      const g = this.toolObjs[i];
+      if (tl.s === 1) { g.visible = false; return; }
+      g.visible = true;
+      if (tl.s === 2) {
+        const a = i / 5 * TAU;
+        g.position.set(M.SHRINE.x + Math.cos(a) * 1.7, 1.55, M.SHRINE.y + Math.sin(a) * 1.7);
+      } else g.position.set(tl.x, 0, tl.y);
+      const d = Math.hypot(g.position.x - cam.x, g.position.z - cam.z);
+      g.userData.glow.material.opacity = tl.s === 2 ? 0.35 : clamp((C.TOOL_GLOW_DIST - d) / 2, 0, 1) * 0.55;
+    });
+    for (const h of this.herbObjs) {
+      if (!h.visible) continue;
+      const d = Math.hypot(h.position.x - cam.x, h.position.z - cam.z);
+      h.userData.glow.material.opacity = clamp((8 - d) / 3, 0, 1) * 0.5;
+    }
+    // 의식 진행
+    const rp = s && s.ritual >= 0 ? s.ritual : -1;
+    this.ritualRing.material.opacity = rp < 0 ? 0 : 0.15 + rp * 0.7;
+
+
+    // 표시(핑 등): 거리와 상관없이 읽히도록 크기 조절
+    for (let i = this.markers.length - 1; i >= 0; i--) {
+      const mk = this.markers[i];
+      const left = mk.until - now;
+      if (left <= 0) { this.scene.remove(mk.spr); mk.spr.material.map.dispose(); mk.spr.material.dispose(); this.markers.splice(i, 1); continue; }
+      const d = mk.spr.position.distanceTo(cam);
+      const sc = clamp(d * 0.05, 0.45, 3) * (mk.big ? 1.4 : 1);
+      mk.spr.scale.set(sc * mk.spr.userData.aspect, sc, 1);
+      mk.spr.material.opacity = clamp(left / 600, 0, 1);
+    }
+    // 호랑이 울음: 창귀 화면에 사람 위치
+    if (!this.revealMarks) this.revealMarks = [];
+    const pts = this.me.role === 'ghost' ? (this.revealPts || []) : [];
+    while (this.revealMarks.length < pts.length) {
+      const sp = A.glowSprite(0x9fc0ff, 2.5, { depthTest: false });
+      sp.renderOrder = 9;
+      this.scene.add(sp);
+      this.revealMarks.push(sp);
+    }
+    this.revealMarks.forEach((sp, i) => {
+      sp.visible = i < pts.length;
+      if (sp.visible) sp.position.set(pts[i][0], 1.2, pts[i][1]);
+    });
+  }
+
+  updateCamera(now) {
+    const me = this.me;
+    const cam = this.camera;
+    if (this.introActive || this.outro) {
+      const shot = this.outro ? this.outro.shot : this.shotObj || SHOTS[0];
+      const st = this.outro ? this.outro.start : this.shotStart;
+      const k = clamp((now - st) / (shot.dur * 1000), 0, 1);
+      shotCamera(cam, shot, k, this.me);
+      this.phantom.visible = !this.outro && !!shot.phantom;
+      if (this.phantom.visible) {
+        A.animateGhost(this.phantom, now / 1000);
+        const op = 0.55 * clamp(k * 3, 0, 1);
+        this.phantom.userData.mats[0].opacity = op;
+        this.phantom.userData.faceMat.opacity = Math.min(1, op * 1.6);
+      }
+      // 둘러보기 이름표: 멀리 있어도 읽히게 거리에 맞춰 크기 조절
+      const cur = shot.tour;
+      if (cur) for (const [key, spr] of Object.entries(this.tourLabels)) {
+        const d = spr.position.distanceTo(cam.position);
+        const h = (key === cur ? 0.075 : 0.045) * Math.max(8, d);
+        spr.scale.set(h * spr.userData.aspect, h, 1);
+      }
+      const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+      this.audio.setListener(cam.position, fwd, new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion));
+      return;
+    }
+    this.phantom.visible = false;
+    const spect = this.me.jailed && this.spectateId ? this.remotes.get(this.spectateId) : null;
+    if (spect && spect.known && !spect.jailed && !spect.hidden) {
+      cam.position.set(spect.x, C.EYE_HEIGHT, spect.y);
+      cam.rotation.set(spect.pitch, spect.yaw, 0, 'YXZ');
+    } else {
+      if (this.spectateId) { this.spectateId = null; this.spectateIdx = -1; }
+      let x = me.x, y = me.y, eye = C.EYE_HEIGHT;
+      if (me.hidden !== null) {
+        const sp = M.HIDING_SPOTS[me.hidden];
+        if (sp) { x = sp.x; y = sp.y; }
+        eye = C.EYE_HEIGHT_HIDDEN;
+      }
+      const bob = me.hidden === null ? Math.sin(me.bob * 1.8) * 0.035 : 0;
+      cam.position.set(x, eye + bob + (me.hidden === null ? me.z : 0), y);
+      cam.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+    }
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    this.audio.setListener(cam.position, fwd, up);
+  }
+
+  updateHud(now) {
+    const me = this.me, s = this.snap;
+    ui.setWake(this.introActive || this.over ? 0 : this.wakeLeft || 0, me.role);
+    ui.setClock(this.frac || 0);
+    ui.setTopLeft(this.code, this.net.rtt, this.debug ? `${Math.round(this.fps)}fps` : '');
+    if (this.over) return;
+    const H = me.role === 'human';
+    // 감옥
+    const jailHud = ui.$('jailHud');
+    jailHud.classList.toggle('hidden', !(H && me.jailed));
+    ui.$('crosshair').classList.toggle('hidden', me.hidden !== null);
+    if (H && me.jailed) {
+      const cd = s && s.me ? Math.ceil(s.me.sig || 0) : 0;
+      ui.$('signalBtn').textContent = cd > 0 ? t('act_signalCd', { n: cd }) : t('act_signal');
+      ui.$('signalBtn').disabled = cd > 0;
+      const sp = this.spectateId && this.remotes.get(this.spectateId);
+      ui.$('jailSpect').textContent = sp ? t('spectating', { name: sp.name }) : t('spectate');
+      ui.setPrompt(null);
+      return;
+    }
+    if (me.hidden !== null) { ui.setPrompt(t('act_unhide')); return; }
+    const f = this.focus;
+    if (!f) { ui.setPrompt(null); return; }
+    const instant = f.kind === 'hide' || f.kind === 'clue';
+    const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + M.TOOLS[f.id].key) }) : t('act_' + f.kind);
+    ui.setPrompt(txt, instant ? t('pressE') : t('holdE'));
+  }
+
+  // ============================================================ 디버그(?debug=1)
+  drawDebug() {
+    const cv = document.getElementById('debugMap');
+    if (!cv) return;
+    const g = cv.getContext('2d');
+    const k = cv.width / M.MAP_SIZE;
+    const P = (x, y) => [x * k, y * k];
+    g.fillStyle = '#111'; g.fillRect(0, 0, cv.width, cv.height);
+    g.fillStyle = '#16201a';
+    g.beginPath(); M.FOREST_POLY.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.fill();
+    g.strokeStyle = '#1f3b52'; g.lineWidth = M.STREAM.width * k;
+    g.beginPath(); M.STREAM.points.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.stroke();
+    g.strokeStyle = '#3a3026'; g.lineWidth = M.PATH_WIDTH * k;
+    for (const p of M.PATHS) { g.beginPath(); p.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.stroke(); }
+    g.fillStyle = '#555';
+    for (const b of M.BUILDINGS) g.fillRect(b.x * k, b.y * k, b.w * k, b.h * k);
+    g.strokeStyle = '#888'; g.lineWidth = 1.5;
+    for (const w of M.WALLS) { g.beginPath(); w.pts.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.stroke(); }
+    const dot = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x * k, y * k, r, 0, TAU); g.fill(); };
+    for (const c of this.col.circles) dot(c.x, c.y, Math.max(1, c.r * k), c.cave ? '#444' : '#203024');
+    for (const sp of M.HIDING_SPOTS) dot(sp.x, sp.y, 2.5, '#2f6b3a');
+    const s = this.snap;
+    if (s) {
+      s.lamps.forEach((v, i) => dot(M.LAMPS[i][0], M.LAMPS[i][1], 3, v ? '#ffb050' : '#553'));
+      s.tools.forEach(tl => { if (tl.s !== 1) dot(tl.x, tl.y, 4, tl.s === 2 ? '#fff' : '#ff8'); });
+      s.sab.herbs.forEach(([x, y, tk]) => { if (!tk) dot(x, y, 3, '#8f8'); });
+    }
+    dot(M.SHRINE.x, M.SHRINE.y, 4, '#c9a');
+    dot(M.CAVE.x, M.CAVE.y, 4, '#a55');
+    for (const r of this.remotes.values()) if (r.known) dot(r.x, r.y, 4, r.role === 'ghost' ? '#9cf' : r.jailed ? '#777' : r.hidden ? '#585' : '#fa5');
+    dot(this.me.x, this.me.y, 5, '#fff');
+    g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(this.me.x * k, this.me.y * k);
+    g.lineTo((this.me.x - Math.sin(this.me.yaw) * 6) * k, (this.me.y - Math.cos(this.me.yaw) * 6) * k); g.stroke();
+    const txt = document.getElementById('debugText');
+    if (txt) txt.textContent =
+      `fps ${this.fps.toFixed(0)}  rtt ${Math.round(this.net.rtt)}ms  tick ${s ? s.tick : '-'}ms\n` +
+      `me ${this.me.role} (${this.me.x.toFixed(1)}, ${this.me.y.toFixed(1)}) tp${this.me.tp} ${this.me.hidden !== null ? 'hidden' : ''}${this.me.jailed ? 'jailed' : ''}\n` +
+      `seed ${this.seed}  rem ${s ? s.rem : '-'}s  ritual ${s ? s.ritual : '-'}  draw ${this.renderer.info.render.calls}`;
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.minimap.toggleBig(false);
+    this.audio.stopGhostVoices();
+    ui.setFear(0); ui.setWake(0); ui.setRole(null);
+    document.body.classList.remove('role-ghost', 'role-human');
+    document.removeEventListener('keydown', this._kd);
+    document.removeEventListener('keyup', this._ku);
+    document.removeEventListener('mousemove', this._mm);
+    document.removeEventListener('pointerlockchange', this._plc);
+    window.removeEventListener('blur', this._blur);
+    document.body.classList.remove('hiding');
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.view.dispose();
+  }
+}

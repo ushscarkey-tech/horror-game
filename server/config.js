@@ -1,0 +1,132 @@
+// 그믐골 규칙 상수. 서버와 클라이언트가 같이 읽는다(/shared/config.js 로 서빙).
+// 시험하면서 바꿀 값은 전부 여기에 둔다. 14번 "아직 정해지지 않은 규칙"도 여기 있다.
+
+export const CONFIG = {
+  // ---- 네트워크와 방 ----
+  TICK_HZ: 20,                 // 서버 게임 루프와 스냅샷 방송 주기
+  SEND_HZ: 20,                 // 클라이언트가 자기 위치를 보내는 주기
+  INTERP_DELAY_MS: 100,        // 받은 위치를 보간할 때 지연
+  MAX_PLAYERS: 13,            // 기본 최대 인원(방장이 로비에서 바꾼다)
+  MAX_PLAYERS_LIMIT: 20,      // 서버가 받는 최대 인원 상한
+  MAX_PLAYER_CHOICES: [4, 6, 8, 10, 13, 16, 20],
+  GHOST_CHOICES: [1, 2, 3, 4, 5],
+  MIN_PLAYERS: 2,              // 봇 채우기를 켜면 1명으로도 시작
+  ROOM_CODE_CHARS: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
+  ROOM_CODE_LEN: 4,
+  NAME_MAX: 12,
+  RECONNECT_GRACE_S: 30,       // 끊긴 자리를 유지하는 시간
+  EMPTY_ROOM_TTL_S: 60,        // 빈 방 삭제까지
+  HEARTBEAT_MS: 25000,
+
+  // ---- 한 판 ----
+  ROUND_SECONDS: 1200,
+  ROUND_CHOICES: [300, 600, 1200],
+  FINAL_BELL_S: 60,            // 마지막 몇 초부터 낮은 종을 울릴지
+  FINAL_BELL_EVERY_S: 15,
+  ghostCountAuto(n) { return n <= 5 ? 1 : n <= 9 ? 2 : n <= 14 ? 3 : n <= 17 ? 4 : 5; },
+  // 시작 전 전설 이야기(모두가 준비를 누르면 일찍 시작)
+  INTRO_SECONDS: 150,         // 역할, 전설, 마을 둘러보기, 규칙(모두 준비하면 일찍 끝)
+  INTRO_READY_COUNTDOWN_S: 4,
+  GHOST_DELAY_S: 30,          // 판이 시작되고 창귀가 움직이기까지(사람이 먼저 흩어진다). 로비에서 바꾼다
+  GHOST_DELAY_CHOICES: [10, 30, 60],
+
+  // ---- 이동 ----
+  SPEED_WALK: 3.2,
+  SPEED_RUN: 5.0,
+  SPEED_GHOST: 5.6,
+  PLAGUE_SPEED_MUL: 0.75,
+  PLAYER_RADIUS: 0.35,
+  EYE_HEIGHT: 1.6,
+  EYE_HEIGHT_HIDDEN: 0.4,
+  JUMP_SPEED: 5.2,            // 점프 높이 약 0.7m(담은 못 넘는다)
+  GRAVITY: 19,
+  SPEED_CHECK_SLACK: 1.6,      // 서버 속도 검사 여유 배수(느슨하게)
+
+  // ---- 잡기, 굴, 구출 ----
+  CATCH_DIST: 1.6,
+  RESCUE_HOLD_S: 3,
+  SIGNAL_COOLDOWN_S: 20,
+  SIGNAL_SHOW_S: 3,
+  GHOST_JAIL_KEEPOUT: 0,       // 14번: 창귀가 구출 지점 이 반경 안에 못 들어오게(0 = 막지 않음)
+  JAILED_TURN_GHOST_S: 0,      // 14번: 갇힌 지 이 초가 지나면 창귀가 됨(0 = 안 됨)
+
+  // ---- 도구와 의식 ----
+  PICKUP_RADIUS: 2,
+  PICKUP_HOLD_S: 1.5,
+  PLACE_RADIUS: 5,
+  PLACE_HOLD_S: 2,
+  RITUAL_RADIUS: 5,
+  RITUAL_HOLD_S: 8,
+  RITUAL_MIN_PEOPLE: 3,        // 14번: 의식 인원
+  RITUAL_DECAY_PER_S: 0.5,     // 인원이 모자랄 때 줄어드는 속도(초당)
+  TOOL_MIN_GAP: 35,
+  TOOL_FROM_HUMAN_START: 30,
+  TOOL_FROM_GHOST_START: 25,
+  TOOL_PICK_TRIES: 200,
+  // 위 조건으로는 후보지 조합이 하나도 안 나온다. 켜 두면 아래 순서로 조건을 줄여 다시 뽑는다.
+  // [도구끼리, 사람 시작에서, 창귀 시작에서]. 끄면 기획서대로 항상 첫 번째 후보지.
+  TOOL_RELAX: true,
+  TOOL_RELAX_LEVELS: [[30, 30, 25], [25, 30, 25], [25, 25, 25], [25, 20, 20], [20, 20, 20]],
+  TOOL_GLOW_DIST: 6,
+  CLUE_RADIUS: 2,
+
+  // ---- 숨기와 수색 ----
+  HIDE_RADIUS: 2,
+  SEARCH_RADIUS: 1.8,
+  SEARCH_HOLD_S: 1.5,
+
+  // ---- 등불 ----
+  LANTERN_RADIUS: 10,
+  LANTERN_RADIUS_DARK: 6,      // 등불 끄기 사보타지 중
+  LAMP_RADIUS: 2,
+  LAMP_HOLD_S: 1.5,
+  LAMPS_TO_RESOLVE: 5,
+  LANTERN_DOT_HUMAN: 20,       // 다른 사람 등불 점이 보이는 거리(사람 시점)
+  LANTERN_DOT_GHOST: 25,       // (창귀 시점)
+  GHOST_VISIBLE_NEAR: 8,       // 사람에게 창귀가 어슴푸레 보이는 거리
+
+  // ---- 창귀 능력(Q) ----
+  // 창귀에게 앞에서부터 하나씩 나눠 준다.
+  ABILITY_ORDER: ['lure', 'trap', 'roar'],
+  LURE_RANGE: 20,
+  LURE_COOLDOWN_S: 25,
+  LURE_USES: Infinity,
+  TRAP_COOLDOWN_S: 60,
+  TRAP_USES: 2,
+  ROAR_COOLDOWN_S: 90,
+  ROAR_USES: 2,
+  ROAR_REVEAL_S: 5,
+
+  // ---- 사보타지(F, G) ----
+  SABOTAGE_TEAM_COOLDOWN_S: 60,
+  SABOTAGE_USES: 1,            // 14번: 각각 한 판 몇 회
+  SABOTAGE_ANY_GHOST: true,    // 14번: 창귀 아무나 발동
+  SAB_WARN_S: 3,
+  PLAGUE_HERBS: 3,
+  HERB_RADIUS: 2,
+  HERB_HOLD_S: 1,
+  CURE_RADIUS: 4,
+  CURE_HOLD_S: 4,
+  CURE_MIN_PEOPLE: 2,
+  COUGH_MIN_S: 3,
+  COUGH_MAX_S: 6,
+
+  // ---- 벽 통과 ----
+  PHASE_WINDOW_S: 10,
+  PHASE_MAX_LEVEL: 3,
+
+  // ---- 핑 ----
+  PING_COOLDOWN_S: 1.5,
+  PING_SHOW_S: 5,
+  PING_KINDS: ['here', 'ghost', 'tool', 'run', 'behind'],
+
+  // ---- 소리 ----
+  SOUND_MAX_DIST: 60,
+  CRICKET_CUT_DIST: 25,        // 창귀가 이 안에 들어오면 풀벌레가 줄어든다
+  CRICKET_BACK_DIST: 28,       // 이 밖으로 나가면 돌아온다(기획서의 15m는 25m보다 작아 히스테리시스가 거꾸로라 28m로 둠)
+  LANTERN_SWAY_DIST: 15,
+
+  // ---- 봇 ----
+  BOT_ABILITY_EVERY_S: 5,
+  BOT_SEARCH_CHANCE: 0.3,
+};

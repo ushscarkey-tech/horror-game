@@ -1,0 +1,313 @@
+// 접속 화면, 로비, 게임 시작과 끝.
+import { Net } from './net.js';
+import { AudioEngine } from './audio.js';
+import { Game } from './game.js';
+import { StoryIntro, playOutro } from './story.js';
+import { Backdrop } from './backdrop.js';
+import { getQuality, setQuality } from './post.js';
+import { Manual, Hints } from './help.js';
+import { Ash } from './ash.js';
+import { ui } from './ui.js';
+import { t, applyStatic, toggleLang, onLang, setVar } from './i18n.js';
+import { CONFIG as C } from '/shared/config.js';
+
+const $ = ui.$;
+const params = new URLSearchParams(location.search);
+const DEBUG = params.get('debug') === '1';
+const NO_BACKDROP = params.get('nobg') === '1';
+const URL_SEED = params.has('seed') ? parseInt(params.get('seed'), 10) : null;
+
+const net = new Net();
+const audio = new AudioEngine();
+let room = null;
+let myId = null;
+let game = null;
+let screen = 'connect';
+let story = null, outro = null;
+let backdrop = null;
+function startBackdrop() {
+  if (backdrop || NO_BACKDROP) return;
+  try { backdrop = new Backdrop(); window.__bd = backdrop; } catch (e) { console.warn('backdrop', e); }
+}
+function stopBackdrop() { if (backdrop) { backdrop.dispose(); backdrop = null; } }
+
+applyStatic();
+if (DEBUG) ui.show('debug');
+
+// ---------------------------------------------------------------- 설명서, 초보 안내, 재, 음악
+const manual = new Manual();
+const hints = new Hints();
+const ash = new Ash($('ash'));
+let practice = false;     // 혼자 연습하기 진행 중
+let practicePending = false;
+const openHelp = (tab) => {
+  const wasGame = game && !game.over && !story;
+  manual.open(tab, () => { if (wasGame && game && !game.over) ui.show('menu'); });
+};
+$('helpBtn').onclick = () => { audio.init(); openHelp('goal'); };
+$('lobbyHelp').onclick = () => openHelp('goal');
+$('menuHelp').onclick = () => { ui.hide('menu'); openHelp('controls'); };
+$('hintsToggle').checked = hints.enabled;
+$('hintsToggle').onchange = (e) => hints.setEnabled(e.target.checked);
+$('music').value = String(audio.music);
+$('music').oninput = (e) => audio.setMusic(+e.target.value);
+// 첫 입력 뒤 소리를 켜고 메뉴 음악을 튼다(브라우저 자동 재생 정책)
+const wakeAudio = () => { audio.init(); if (!audio.bgmMode) audio.setBgm(screen === 'game' ? 'play' : 'menu'); };
+document.addEventListener('pointerdown', wakeAudio, { once: true });
+document.addEventListener('keydown', wakeAudio, { once: true });
+
+// ---------------------------------------------------------------- 언어
+$('langBtn').onclick = () => toggleLang();
+$('menuLang').onclick = () => toggleLang();
+onLang(() => {
+  ui.relabelTools();
+  if (room) renderLobby();
+  if (game) { ui.menuControls(game.me.role); game.updateRoleHud(); }
+});
+
+// ---------------------------------------------------------------- 안전 안내(첫 접속 때 한 번)
+let seen = false;
+try { seen = localStorage.getItem('gmg_safety') === '1'; } catch {}
+if (!seen) ui.show('safety');
+$('safetyOk').onclick = () => {
+  try { localStorage.setItem('gmg_safety', '1'); } catch {}
+  ui.hide('safety');
+  audio.init();
+};
+
+// ---------------------------------------------------------------- 접속
+try { $('nameInput').value = localStorage.getItem('gmg_name') || ''; } catch {}
+const codeFromUrl = params.get('room');
+if (codeFromUrl) $('codeInput').value = codeFromUrl.toUpperCase();
+
+function setStatus(msg, ok) {
+  const el = $(screen === 'lobby' ? 'lobbyStatus' : 'connectStatus');
+  el.textContent = msg || '';
+  el.style.color = ok ? 'var(--paper-dim)' : '';
+}
+function getName() {
+  const n = $('nameInput').value.trim();
+  if (!n || n.length > C.NAME_MAX) { setStatus(t('err_bad_name')); return null; }
+  try { localStorage.setItem('gmg_name', n); } catch {}
+  return n;
+}
+$('createBtn').onclick = () => {
+  audio.init();
+  const name = getName(); if (!name) return;
+  practice = false;
+  net.send({ t: 'create', name });
+};
+// 혼자 연습하기: 방을 만들고 창귀 봇과 5분짜리 판을 바로 시작한다
+$('practiceBtn').onclick = () => {
+  audio.init();
+  const name = getName(); if (!name) return;
+  practice = true; practicePending = true;
+  net.send({ t: 'create', name });
+};
+const doJoin = () => {
+  audio.init();
+  const name = getName(); if (!name) return;
+  const code = $('codeInput').value.trim().toUpperCase();
+  if (code.length !== C.ROOM_CODE_LEN) { setStatus(t('err_no_room')); return; }
+  const s = net.session;
+  net.send({ t: 'join', code, name, token: s && s.code === code ? s.token : undefined });
+};
+$('joinBtn').onclick = doJoin;
+$('codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
+$('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('createBtn').click(); });
+
+net.on('_open', () => { if (screen === 'connect') setStatus(''); });
+net.on('_close', () => setStatus(t('reconnecting'), true));
+net.on('error', (m) => setStatus(t('err_' + m.code, { n: m.max || C.MAX_PLAYERS })));
+net.on('joined', (m) => { myId = m.id; });
+net.on('left', () => {
+  room = null; myId = null;
+  if (game) { game.dispose(); game = null; }
+  hideGameOverlays();
+  showScreen('connect');
+});
+
+function showScreen(s) {
+  screen = s;
+  if (s === 'game') stopBackdrop(); else startBackdrop();
+  document.body.classList.toggle('in-game', s === 'game');
+  ash.setActive(s !== 'game');
+  $('redveil').classList.toggle('hidden', s === 'game');
+  if (s !== 'game' && audio.ctx) audio.setBgm('menu');
+  $('connect').classList.toggle('hidden', s !== 'connect');
+  $('lobby').classList.toggle('hidden', s !== 'lobby');
+  $('game').classList.toggle('hidden', s !== 'game');
+}
+function hideGameOverlays() {
+  ['intro', 'menu', 'endOverlay', 'clickToPlay', 'clueBox', 'story', 'outro'].forEach(id => ui.hide(id));
+  if (story) { story.done = true; clearInterval(story.timer); clearTimeout(story.auto); story = null; }
+  if (outro) { outro = null; }
+  document.body.classList.remove('cinematic');
+}
+
+// ---------------------------------------------------------------- 로비
+const durSel = $('setDuration');
+function fillDurations() {
+  durSel.innerHTML = '';
+  for (const s of C.ROUND_CHOICES) {
+    const o = document.createElement('option');
+    o.value = s; o.textContent = t('minutes', { n: s / 60 });
+    durSel.appendChild(o);
+  }
+}
+fillDurations();
+onLang(fillDurations);
+const delaySel = $('setDelay');
+function fillDelay() {
+  delaySel.innerHTML = '';
+  for (const n of C.GHOST_DELAY_CHOICES) { const o = document.createElement('option'); o.value = n; o.textContent = t('delaySec', { n }); delaySel.appendChild(o); }
+}
+fillDelay();
+onLang(fillDelay);
+const maxSel = $('setMax');
+function fillMax() {
+  maxSel.innerHTML = '';
+  for (const n of C.MAX_PLAYER_CHOICES) { const o = document.createElement('option'); o.value = n; o.textContent = t('personUnit', { n }); maxSel.appendChild(o); }
+}
+fillMax();
+onLang(fillMax);
+$('setGfx').value = getQuality();
+$('menuGfx').value = getQuality();
+const onGfx = (e) => {
+  setQuality(e.target.value);
+  $('setGfx').value = e.target.value; $('menuGfx').value = e.target.value;
+  if (backdrop) { stopBackdrop(); startBackdrop(); }
+};
+$('setGfx').onchange = onGfx;
+$('menuGfx').onchange = onGfx;
+
+function renderLobby() {
+  if (!room) return;
+  const isHost = room.host === myId;
+  $('lobbyCode').textContent = room.code;
+  const maxP = room.settings.maxPlayers || C.MAX_PLAYERS;
+  $('pcount').textContent = `${room.players.length}/${maxP}`;
+  if (![...maxSel.options].some(o => +o.value === maxP)) { const o = document.createElement('option'); o.value = maxP; o.textContent = t('personUnit', { n: maxP }); maxSel.appendChild(o); }
+  maxSel.value = String(maxP);
+  delaySel.value = String(room.settings.ghostDelay || C.GHOST_DELAY_S);
+  setVar('delay', room.settings.ghostDelay || C.GHOST_DELAY_S);
+  const ul = $('plist');
+  ul.innerHTML = '';
+  for (const p of room.players) {
+    const li = document.createElement('li');
+    const n = document.createElement('span'); n.textContent = p.name + (p.id === myId ? '  ·' : '');
+    const tag = document.createElement('span'); tag.className = 'tag' + (p.id === room.host ? ' host' : '');
+    tag.textContent = p.id === room.host ? t('host') : p.connected ? '' : t('offline');
+    li.append(n, tag); ul.appendChild(li);
+  }
+  if (![...durSel.options].some(o => +o.value === room.settings.duration)) {
+    const o = document.createElement('option'); o.value = room.settings.duration; o.textContent = room.settings.duration + 's'; durSel.appendChild(o);
+  }
+  durSel.value = String(room.settings.duration);
+  $('setGhosts').value = String(room.settings.ghosts);
+  $('setBots').checked = !!room.settings.bots;
+  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay']) $(id).disabled = !isHost;
+  const n = room.players.filter(p => p.connected).length;
+  $('startBtn').disabled = !isHost || n < (room.settings.bots ? 1 : C.MIN_PLAYERS);
+  $('startBtn').classList.toggle('hidden', !isHost);
+  $('lobbyNote').textContent = isHost ? (n < C.MIN_PLAYERS && !room.settings.bots ? t('err_need_players') : '') : t('waitHost');
+}
+const sendSettings = () => net.send({
+  t: 'settings',
+  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, bots: $('setBots').checked, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
+});
+durSel.onchange = sendSettings;
+$('setGhosts').onchange = sendSettings;
+$('setBots').onchange = sendSettings;
+maxSel.onchange = sendSettings;
+delaySel.onchange = sendSettings;
+$('startBtn').onclick = () => { audio.init(); if (URL_SEED) sendSettings(); net.send({ t: 'start' }); };
+$('lobbyLeave').onclick = () => net.send({ t: 'leave' });
+$('copyBtn').onclick = async () => {
+  try { await navigator.clipboard.writeText(room.code); $('copyBtn').textContent = t('copied'); setTimeout(() => ($('copyBtn').textContent = t('copy')), 1500); } catch {}
+};
+
+let sentSeed = false;
+net.on('room', (m) => {
+  room = m;
+  if (practicePending && m.host === myId && m.state === 'lobby') {
+    practicePending = false;
+    net.send({ t: 'settings', settings: { duration: 300, ghosts: 1, bots: true, maxPlayers: 4, ghostDelay: 30 } });
+    setTimeout(() => net.send({ t: 'start' }), 150);
+  }
+  const needSeed = m.host === myId && URL_SEED && !sentSeed && m.state === 'lobby';
+  if (m.state === 'lobby') {
+    if (game) { game.dispose(); game = null; }
+    hideGameOverlays();
+    showScreen('lobby');
+    setStatus('');
+    renderLobby();
+    if (needSeed) { sentSeed = true; sendSettings(); }
+  } else if (m.state === 'end' && game && ui.visible('endOverlay')) {
+    $('againBtn').disabled = m.host !== myId;
+    $('endNote').textContent = m.host === myId ? '' : t('waitHostAgain');
+  }
+});
+
+// ---------------------------------------------------------------- 게임
+net.on('start', (m) => {
+  hideGameOverlays();
+  showScreen('game');
+  if (game && game.over) { game.dispose(); game = null; }
+  if (game) game.restartFrom(m);
+  else game = new Game({ net, audio, start: m, code: room ? room.code : '', debug: DEBUG, getHost: () => room && room.host === myId, hints, onHelp: () => openHelp(game && game.me.role === 'ghost' ? 'ghost' : 'human') });
+  hints.reset();
+  hints.force = practice;
+  try { localStorage.setItem('gmg_games', String(Number(localStorage.getItem('gmg_games') || 0) + 1)); } catch {}
+  game.code = room ? room.code : (net.session || {}).code || '';
+  if (DEBUG || params.get('test') === '1') window.__gmg = { game, net, audio };
+  if (m.intro > 0.5) {
+    // 시작 전 전설 이야기와 규칙. 끝나면 클릭해서 시작
+    audio.setBgm('story');
+    story = window.__story = new StoryIntro({ game, net, role: m.role, ability: m.ability, onHelp: () => manual.open(m.role === 'ghost' ? 'ghost' : 'human'),
+      onFinish: () => {
+        story = null;
+        audio.setBgm('play');
+        if (game && !game.over) {
+          ui.show('clickToPlay');
+          hints.trigger(m.role === 'ghost' ? 'start_ghost' : 'start_human');
+          if (m.role === 'ghost') setTimeout(() => hints.trigger('ghostAbility'), 14000);
+        }
+      } });
+  } else { ui.show('clickToPlay'); audio.setBgm('play'); }
+});
+net.on('snap', (m) => game && game.onSnap(m));
+net.on('event', (m) => game && game.onEvent(m));
+net.on('end', (m) => {
+  if (!game) return;
+  const resumed = game.over;
+  game.end();
+  hideGameOverlays();
+  audio.playSound(m.winner === 'human' ? 'bell' : 'roar', null, 0.6);
+  audio.setBgm('end');
+  hints.hide();
+  // 결말과 후일담 카드를 보여 준 뒤 기록 화면
+  if (resumed) ui.showEnd(m.winner, m.reason, room && room.host === myId, m.stats);
+  else outro = playOutro({ winner: m.winner, reason: m.reason, stats: m.stats, isHost: room && room.host === myId, onDone: () => { outro = null; } });
+});
+
+$('clickToPlay').onclick = () => game && game.lock();
+$('menuResume').onclick = () => game && game.lock();
+$('volume').value = String(audio.volume);
+$('volume').oninput = (e) => audio.setVolume(+e.target.value);
+$('menuLeave').onclick = () => {
+  if (confirm(t('leaveConfirm'))) net.send({ t: 'leave' });
+};
+$('againBtn').onclick = () => net.send({ t: 'restart' });
+$('endLeave').onclick = () => net.send({ t: 'leave' });
+$('clueClose').onclick = () => ui.hide('clueBox');
+
+// Esc 메뉴는 포인터 잠금 해제로 열린다(game.js). 잠기지 않은 상태에서 Esc를 누르면 메뉴를 닫고 다시 잠근다.
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Escape' && game && !game.over && ui.visible('menu')) { e.preventDefault(); }
+});
+
+// ---------------------------------------------------------------- 연결
+setStatus(t('connecting'), true);
+net.connect();
+startBackdrop();
