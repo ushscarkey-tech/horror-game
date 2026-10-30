@@ -43,7 +43,7 @@ export const CONFIG = {
   SPEED_CHECK_SLACK: 1.6,      // 서버 속도 검사 여유 배수(느슨하게)
 
   // ---- 잡기, 굴, 구출 ----
-  CATCH_DIST: 2.0,
+  CATCH_DIST: 1.1,          // 거의 몸이 닿아야 잡힌다(지연 때문에 사람 화면에서는 조금 더 멀어 보일 수 있다)
   RESCUE_HOLD_S: 3,
   SIGNAL_COOLDOWN_S: 20,
   SIGNAL_SHOW_S: 3,
