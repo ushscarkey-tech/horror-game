@@ -155,6 +155,11 @@
   /* 창귀가 가까울 때 */
   #fear { position: absolute; inset: 0; opacity: 0; transition: opacity .3s;
     background: radial-gradient(ellipse at center, transparent 22%, rgba(25,0,0,.55) 58%, rgba(0,0,0,.96) 100%); }
+  /* 창귀가 있는 쪽 표시: 화면 가장자리의 붉은 번짐(위=앞, 아래=뒤, 왼쪽=왼쪽) */
+  #ghostDir { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #ghostDir i { position: absolute; left: 50%; top: 0; width: 84vmin; height: 84vmin; margin: -42vmin 0 0 -42vmin;
+    background: radial-gradient(circle, rgba(160,12,12,.72) 0%, rgba(100,0,0,.32) 32%, transparent 62%); }
+  body.dying #ghostDir, body.cinematic #ghostDir { display: none; }
   /* 창귀 깨어나기 */
   #wake { position: absolute; top: 15%; left: 50%; transform: translateX(-50%); text-align: center; }
   #wake .msg { font-family: var(--serif); font-size: 16px; letter-spacing: .2em; color: var(--paper-dim); }
@@ -440,6 +445,7 @@
   <div id="hud">
     <div id="vignette"></div>
     <div id="fear"></div>
+    <div id="ghostDir"><i></i></div>
     <div id="slitTop"></div><div id="slitBot"></div>
     <div id="dim"></div>
     <div id="crosshair"></div>

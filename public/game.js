@@ -540,6 +540,41 @@ export class Game {
     el.style.opacity = '0';
     this.audio.playSound('deathDrone', null, 0.8);
   }
+  // 창귀에게 쫓길 때의 피드백(사람만): 긴장 음악, 첫 접근 때 낮은 화음, 가까우면 속삭임,
+  // 화면 가장자리에 창귀가 있는 쪽이 붉게 번지는 표시, 시야가 조금 좁아지고 흔들린다.
+  updateChase(now, fearRaw) {
+    const me = this.me;
+    const active = me.role === 'human' && !me.jailed && !this.death && !this.over && !this.introActive && !(this.wakeLeft > 0);
+    const f = active ? this.fear : 0;
+    const running = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || !!(this.joy && (this.joy.run || Math.hypot(this.joy.x, this.joy.z) > 0.95));
+    if (active) this.audio.setChase(f, running); else this.audio.stopChase();
+    // 처음 다가올 때(20초에 한 번)
+    if (active && fearRaw > 0.45 && !(this.chaseOn) && now > (this.nextSting || 0)) {
+      this.audio.playSound('chaseSting', null, 0.75);
+      this.nextSting = now + 20000;
+    }
+    this.chaseOn = active && fearRaw > 0.3;
+    // 아주 가까우면 창귀 쪽에서 속삭임
+    const g = this.nearestGhostObj;
+    if (active && g && this.nearestGhost < 7 && now > (this.nextWhisper || 0)) {
+      this.audio.playSound('whisper', { x: g.x, y: 1.9, z: g.y }, 0.55);
+      this.nextWhisper = now + 2800 + Math.random() * 3000;
+    }
+    // 방향 표시: 창귀가 있는 쪽 화면 가장자리가 붉게 번진다(심장 박동에 맞춰 천천히)
+    const el = ui.$('ghostDir');
+    if (el) {
+      if (active && g && this.nearestGhost < 16) {
+        const rel = angLerp(0, Math.atan2(-(g.x - me.x), -(g.y - me.y)) - me.yaw, 1);
+        const op = clamp((16 - this.nearestGhost) / 11, 0, 1) * (Math.abs(rel) > 0.55 ? 1 : 0.45);
+        const pulse = 0.85 + 0.15 * Math.sin(now / 1000 * TAU * (0.95 + f * 0.7));
+        el.style.opacity = String(op * pulse);
+        // 화면 가장자리(타원) 위의 점: 앞이면 위, 뒤면 아래, 왼쪽이면 왼쪽
+        const sx = -Math.sin(rel), sy = -Math.cos(rel), m = Math.max(Math.abs(sx), Math.abs(sy));
+        const dot = el.firstElementChild;
+        dot.style.left = (50 + sx / m * 50) + '%'; dot.style.top = (50 + sy / m * 50) + '%';
+      } else el.style.opacity = '0';
+    }
+  }
   // 판이 끝났는데(사람 모두 잡힘) 내가 바로 직전까지 자유로운 사람이었으면 = 내가 마지막으로 잡힌 사람.
   // 잡힌 알림을 어떤 이유로 놓쳤더라도 잡히는 장면을 틀어 준다.
   ensureLastDeath(m) {
@@ -659,6 +694,8 @@ export class Game {
 
   end() {
     if (this.death) this.endDeath();
+    this.audio.stopChase && this.audio.stopChase();
+    const gd = ui.$('ghostDir'); if (gd) gd.style.opacity = '0';
     this.over = true;
     this.audio.stopGhostVoices();
     ui.setFear(0);
@@ -792,7 +829,7 @@ export class Game {
     const renderT = Date.now() + (this.offset || 0) - C.INTERP_DELAY_MS;
     const viewerGhost = this.me.role === 'ghost';
     const cam = this.camera.position;
-    let nearestGhost = Infinity, nearestHuman = Infinity;
+    let nearestGhost = Infinity, nearestHuman = Infinity, nearestGhostObj = null;
     const lit = []; // 사람 등불 위치(창귀가 비치는지)
     for (const r of this.remotes.values()) {
       if (!r.known || !r.buf.length) { r.obj.visible = false; continue; }
@@ -820,12 +857,12 @@ export class Game {
         }
       }
       if (r.role === 'human' && !r.hidden && !r.jailed && !r.away) lit.push([r.x, r.y]);
-      if (r.role === 'ghost') nearestGhost = Math.min(nearestGhost, Math.hypot(r.x - this.me.x, r.y - this.me.y));
+      if (r.role === 'ghost') { const dg = Math.hypot(r.x - this.me.x, r.y - this.me.y); if (dg < nearestGhost) { nearestGhost = dg; nearestGhostObj = r; } }
       if (r.role === 'human' && !r.hidden && !r.jailed && !r.away) nearestHuman = Math.min(nearestHuman, Math.hypot(r.x - this.me.x, r.y - this.me.y));
     }
     this.nearestHuman = nearestHuman;
     if (this.me.role === 'human' && !this.me.jailed && this.me.hidden === null) lit.push([this.me.x, this.me.y]);
-    this.nearestGhost = nearestGhost;
+    this.nearestGhost = nearestGhost; this.nearestGhostObj = nearestGhostObj;
 
     for (const r of this.remotes.values()) {
       if (!r.known) continue;
@@ -931,6 +968,7 @@ export class Game {
     this.fear = lerp(this.fear || 0, fear, 1 - Math.exp(-dt * 1.5));
     if (!this.death) this.audio.setHeart(this.fear);
     ui.setFear(this.fear);
+    this.updateChase(now, fear);
     if (this.fear > 0.35) this.hints.trigger('ghostNear');
     this.lanternMesh.visible = H && !me.jailed && me.hidden === null && !spect && !this.introActive && !this.outro;
     // 걸을 때 등불이 흔들림(2Hz 이하)
@@ -1039,8 +1077,14 @@ export class Game {
         eye = C.EYE_HEIGHT_HIDDEN;
       }
       const bob = me.hidden === null ? Math.sin(me.bob * 1.8) * 0.035 : 0;
-      cam.position.set(x, eye + bob + (me.hidden === null ? me.z : 0), y);
-      cam.rotation.set(me.pitch, me.yaw, 0, 'YXZ');
+      // 쫓길 때: 시야가 조금 좁아지고(터널), 1Hz 이하로 아주 작게 흔들린다
+      const fr = me.role === 'human' && !me.jailed ? (this.fear || 0) : 0;
+      const tt = now / 1000;
+      const shake = fr * fr;
+      cam.position.set(x + Math.sin(tt * 0.9) * 0.012 * shake, eye + bob + (me.hidden === null ? me.z : 0) + Math.sin(tt * 0.7 + 1) * 0.01 * shake, y);
+      cam.rotation.set(me.pitch + Math.sin(tt * 0.83) * 0.006 * shake, me.yaw + Math.sin(tt * 0.61 + 2) * 0.008 * shake, Math.sin(tt * 0.5) * 0.018 * shake, 'YXZ');
+      const fov = 72 - 9 * fr;
+      if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
     }
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
@@ -1123,6 +1167,8 @@ export class Game {
   }
 
   dispose() {
+    this.audio.stopChase && this.audio.stopChase();
+    { const gd = ui.$('ghostDir'); if (gd) gd.style.opacity = '0'; }
     this.disposed = true;
     if (this.death) this.endDeath();
     if (this.touchCtl) this.touchCtl.dispose();

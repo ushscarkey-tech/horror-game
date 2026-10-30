@@ -213,6 +213,76 @@ export class AudioEngine {
     o.connect(g).connect(this.heart); o.start(t); o.stop(t + 0.25);
   }
 
+  // ------------------------------------------------------------ 추격(창귀가 다가올 때)
+  // level 0~1. 높은 현악 떨림(불협 화음)이 서서히 차오르고, 달리면 내 헐떡이는 숨소리가 섞인다.
+  setChase(level, running) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    if (!this.chase) {
+      const out = ctx.createGain(); out.gain.value = 0;
+      out.connect(this.comp); out.connect(this.reverb);
+      // 반음 차이 나는 높은 음 세 개(E5, F5, B♭5): 불안한 화음
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 900; bp.Q.value = 0.8;
+      const trem = ctx.createGain(); trem.gain.value = 0.6;
+      const tl = ctx.createOscillator(); tl.frequency.value = 7.5; // 현 떨림(소리의 떨림이라 화면 깜빡임과 무관)
+      const tlg = ctx.createGain(); tlg.gain.value = 0.4;
+      tl.connect(tlg).connect(trem.gain); tl.start();
+      const oscs = [];
+      for (const f of [659.3, 698.5, 932.3]) {
+        for (const det of [-9, 9]) {
+          const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = det;
+          const g = ctx.createGain(); g.gain.value = 0.05; o.connect(g).connect(bp); o.start(); oscs.push(o);
+        }
+      }
+      // 아주 낮게 깔리는 웅웅거림(점점 올라간다)
+      const low = ctx.createOscillator(); low.type = 'sawtooth'; low.frequency.value = 41;
+      const llp = ctx.createBiquadFilter(); llp.type = 'lowpass'; llp.frequency.value = 140;
+      const lg = ctx.createGain(); lg.gain.value = 0.35; low.connect(llp).connect(lg).connect(out); low.start();
+      bp.connect(trem).connect(out);
+      // 헐떡임
+      const breath = ctx.createGain(); breath.gain.value = 0; breath.connect(this.comp);
+      this.chase = { out, low, bp, breath, nextBreath: 0, level: 0 };
+    }
+    const C = this.chase;
+    C.level += (level - C.level) * 0.06;
+    const L = C.level;
+    C.out.gain.setTargetAtTime(Math.pow(L, 1.6) * 0.32, t, 0.25);
+    C.low.frequency.setTargetAtTime(41 + 14 * L, t, 0.5);
+    C.bp.frequency.setTargetAtTime(700 + 900 * L, t, 0.5);
+    // 헐떡임: 무서운데 달리고 있으면 들숨/날숨(1.4Hz 이하)
+    const pant = running && L > 0.3;
+    C.breath.gain.setTargetAtTime(pant ? 0.5 : 0, t, 0.3);
+    if (pant) {
+      if (C.nextBreath < t) C.nextBreath = t + 0.05;
+      while (C.nextBreath < t + 0.4) {
+        this.breathPuff(C.nextBreath, true); this.breathPuff(C.nextBreath + 0.34, false);
+        C.nextBreath += 0.72 - 0.12 * L;
+      }
+    }
+  }
+  breathPuff(t, inhale) {
+    const ctx = this.ctx;
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = inhale ? 1500 : 900; f.Q.value = 0.9;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(inhale ? 0.22 : 0.3, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    s.connect(f).connect(g).connect(this.chase.breath); s.start(t, Math.random(), 0.35);
+  }
+  // 창귀가 처음 가까이 왔을 때: 낮은 불협 화음이 1초에 걸쳐 차오르다 사그라진다(갑자기 크지 않게)
+  s_chaseSting(_p, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const out = this.out(null, gain);
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(300, t); lp.frequency.linearRampToValueAtTime(1800, t + 1.1); lp.frequency.linearRampToValueAtTime(400, t + 3);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 1.0); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.2);
+    for (const f of [77.8, 82.4, 116.5, 155.6, 164.8]) {
+      const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 1.03, t + 3);
+      const og = ctx.createGain(); og.gain.value = 0.16; o.connect(og).connect(lp); o.start(t); o.stop(t + 3.3);
+    }
+    lp.connect(g).connect(out); g.connect(this.reverb);
+  }
+  stopChase() { if (this.chase && this.ctx) { this.chase.out.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2); this.chase.breath.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2); this.chase.level = 0; } }
+
   // ------------------------------------------------------------ 창귀 숨소리(위치가 따라다니는 3D 소리)
   ghostVoice(id, pos, on) {
     if (!this.ctx) return;
