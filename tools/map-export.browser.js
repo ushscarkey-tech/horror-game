@@ -164,7 +164,7 @@ async function exportMap(seed) {
     shrine: { ...M.SHRINE, note: '호식총 터: 돌무덤(반지름 3.2, 높이 약 2m 반구), 둘레 4.2m에 돌 14개, 의식 구역 반지름 5m' },
     well: { ...M.WELL, height: 0.85, frame: '양옆 기둥 2개(0.14×2.2), 가로대(높이 2.05), 두레박' },
     clue_board: { ...M.CLUE, facing: 'north(블렌더 +Y)', note: '서당 앞 단서판, 상호작용 반지름 2' },
-    cave: { ...M.CAVE, note: '호랑이 굴: 바위 돔 반지름 6.2(높이 약 4.8, 바닥 0.6 아래로 묻힘), 남쪽에 입구 구멍(반원 반지름 2), 감옥 반지름 3, 구출 구역(92,16) 반지름 3, 흰 돌 점선 원 반지름 8.6' },
+    caves: M.CAVES.map(c => ({ ...c, note: '호랑이 굴: 바위 돔 반지름 6.2(높이 약 4.8, 바닥 0.6 아래로 묻힘), 남쪽에 입구 구멍(반원 반지름 2), 감옥 반지름 3, 구출 구역(굴 남쪽 4.5m) 반지름 3, 흰 돌 점선 원 반지름 8.6. 잡힌 사람은 갇힌 사람이 적은 굴로 들어간다' })),
     jangseung: M.JANGSEUNG.map(([x, y], i) => ({ x, y, text: i ? '地下女將軍' : '天下大將軍', height: 3.2, radius: 0.32 })),
     entrance: { x: 58, y: 120, note: '마을 입구(남쪽, 장승 두 개 사이 길)' },
     human_starts: Array.from({ length: 20 }, (_, i) => { const [x, y] = M.humanStart(i); return { i, x, y }; }),
@@ -355,8 +355,8 @@ function buildSvg(M, S, inst, A) {
   const Cl = M.CLUE;
   out.push(`<circle cx="${Cl.x}" cy="${Cl.y}" r="${Cl.r}" fill="none" stroke="#7a5a30" stroke-width=".06" stroke-dasharray=".3 .2"/><rect x="${Cl.x - 0.7}" y="${Cl.y - 0.1}" width="1.4" height=".2" fill="#5a3a20"/>`);
   out.push(T(Cl.x, Cl.y + 2.8, `단서판 (${Cl.x},${Cl.y})`, 0.6));
-  // 호랑이 굴
-  const Cv = M.CAVE;
+  // 호랑이 굴(두 곳)
+  for (const Cv of M.CAVES) {
   out.push(`<circle cx="${Cv.x}" cy="${Cv.y}" r="${Cv.zone}" fill="none" stroke="#8a8370" stroke-width=".14" stroke-dasharray=".6 .5"/><circle cx="${Cv.x}" cy="${Cv.y}" r="${Cv.rock}" fill="#a09a8e" stroke="#4a4640" stroke-width=".12"/><circle cx="${Cv.x}" cy="${Cv.y}" r="${Cv.jail}" fill="#5a3a30" opacity=".5"/>`);
   out.push(`<path d="M ${Cv.x - 2} ${f(Cv.y + Cv.rock + 0.15)} A 2 2 0 0 0 ${Cv.x + 2} ${f(Cv.y + Cv.rock + 0.15)} Z" fill="#000"/>`);
   out.push(`<circle cx="${Cv.rescue.x}" cy="${Cv.rescue.y}" r="${Cv.rescue.r}" fill="rgba(80,160,220,.25)" stroke="#2a6a9a" stroke-width=".08"/><circle cx="${Cv.exit.x}" cy="${Cv.exit.y}" r=".35" fill="#2a6a9a"/>`);
@@ -364,6 +364,7 @@ function buildSvg(M, S, inst, A) {
   out.push(T(Cv.x, Cv.y + 1.0, `바위 r${Cv.rock} · 감옥 r${Cv.jail}`, 0.55, { fill: '#fff' }));
   out.push(T(Cv.rescue.x + 4.2, Cv.rescue.y + 0.3, `구출 구역 (${Cv.rescue.x},${Cv.rescue.y}) r${Cv.rescue.r}`, 0.55, { anchor: 'start' }));
   out.push(T(Cv.x, Cv.y - Cv.zone - 0.4, `흰 돌 점선 r${Cv.zone}`, 0.5, { cls: 'sm' }));
+  }
   out.push(dots('cave_boulder', '#8a8478', t => t.scale[0] * 0.9));
   // 장승, 입구, 출발점
   for (const j of S.jangseung) out.push(`<circle cx="${j.x}" cy="${j.y}" r=".32" fill="#6e5440" stroke="#1e1915" stroke-width=".1"/>` + T(j.x, j.y - 0.8, `장승 ${j.text}`, 0.5));

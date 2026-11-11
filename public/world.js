@@ -313,26 +313,28 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   const js2 = A.makeJangseung('地下女將軍'); js2.position.set(j2[0], 0, j2[1]); S.add(js2);
 
   // ---------------------------------------------------------------- 호랑이 굴
-  const Cv = M.CAVE;
+  // 굴 두 곳(북동쪽, 북서쪽)
   const rockMat = A.lambert(0x8a8478, { map: A.texRep(TX.stoneTex(), 3, 3), side: THREE.DoubleSide });
-  const dome = new THREE.Mesh(A.rockGeometry(seed + 5, 3, 0.12), rockMat);
-  dome.scale.set(Cv.rock, Cv.rock * 0.78, Cv.rock); dome.position.set(Cv.x, -0.6, Cv.y);
-  L('cave_rock_dome');
-  S.add(dome);
   const holeMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
-  const hole = new THREE.Mesh(new THREE.CircleGeometry(2.0, 28, 0, Math.PI), holeMat);
-  hole.position.set(Cv.x, 0.02, Cv.y + Cv.rock + 0.15);
-  L('cave_entrance_hole');
-  S.add(hole);
-  const boulders = [];
-  for (let i = 0; i < 14; i++) { const a = Math.PI * 0.15 + rnd() * Math.PI * 1.7 - Math.PI; const d = Cv.rock + 0.8 + rnd() * 2; boulders.push([Cv.x + Math.cos(a) * d, Cv.y + Math.sin(a) * d, 0.5 + rnd() * 1.1, rnd()]); }
-  L('cave_boulder');
-  S.add(A.instanced(A.rockGeometry(31, 1, 0.3), rockMat, boulders, ([x, y, s, r]) => ({ x, y: s * 0.35, z: y, sx: s, sy: s * 0.75, sz: s * 0.9, ry: r * 6 })));
-  // 짐승 뼈처럼 흩어진 흰 돌(구출 구역 경계 점선)
-  const dashes = [];
-  for (let i = 0; i < 44; i++) dashes.push(i / 44 * TAU);
-  L('cave_rescue_zone_dash');
-  S.add(A.instanced(new THREE.BoxGeometry(0.6, 0.03, 0.12), new THREE.MeshBasicMaterial({ color: 0x8a8370 }), dashes, a => ({ x: Cv.x + Math.cos(a) * Cv.zone, y: 0.03, z: Cv.y + Math.sin(a) * Cv.zone, ry: -a + Math.PI / 2 })));
+  for (const Cv of M.CAVES) {
+    const dome = new THREE.Mesh(A.rockGeometry(seed + 5 + Cv.id * 7, 3, 0.12), rockMat);
+    dome.scale.set(Cv.rock, Cv.rock * 0.78, Cv.rock); dome.position.set(Cv.x, -0.6, Cv.y);
+    L('cave_rock_dome');
+    S.add(dome);
+    const hole = new THREE.Mesh(new THREE.CircleGeometry(2.0, 28, 0, Math.PI), holeMat);
+    hole.position.set(Cv.x, 0.02, Cv.y + Cv.rock + 0.15);
+    L('cave_entrance_hole');
+    S.add(hole);
+    const boulders = [];
+    for (let i = 0; i < 14; i++) { const a = Math.PI * 0.15 + rnd() * Math.PI * 1.7 - Math.PI; const d = Cv.rock + 0.8 + rnd() * 2; boulders.push([Cv.x + Math.cos(a) * d, Cv.y + Math.sin(a) * d, 0.5 + rnd() * 1.1, rnd()]); }
+    L('cave_boulder');
+    S.add(A.instanced(A.rockGeometry(31, 1, 0.3), rockMat, boulders, ([x, y, s, r]) => ({ x, y: s * 0.35, z: y, sx: s, sy: s * 0.75, sz: s * 0.9, ry: r * 6 })));
+    // 짐승 뼈처럼 흩어진 흰 돌(구출 구역 경계 점선)
+    const dashes = [];
+    for (let i = 0; i < 44; i++) dashes.push(i / 44 * TAU);
+    L('cave_rescue_zone_dash');
+    S.add(A.instanced(new THREE.BoxGeometry(0.6, 0.03, 0.12), new THREE.MeshBasicMaterial({ color: 0x8a8370 }), dashes, a => ({ x: Cv.x + Math.cos(a) * Cv.zone, y: 0.03, z: Cv.y + Math.sin(a) * Cv.zone, ry: -a + Math.PI / 2 })));
+  }
 
   // ---------------------------------------------------------------- 숨을 곳
   const lumps = [];
@@ -416,7 +418,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
 
   // ---------------------------------------------------------------- 떠도는 혼불(굴, 호식총, 당산나무 근처)
   const wispPos = [], wispBase = [];
-  const centers = [[Cv.x, Cv.y + 4, 14], [Sh.x, Sh.y, 8], [D.x, D.y, 7], [30, 10, 18], [100, 30, 10]];
+  const centers = [...M.CAVES.map(c => [c.x, c.y + 4, 14]), [Sh.x, Sh.y, 8], [D.x, D.y, 7], [36, 22, 8], [100, 30, 10]];
   for (const [cx, cy, n] of centers) for (let i = 0; i < n; i++) {
     const a = rnd() * TAU, d = 1 + rnd() * 6;
     wispBase.push(cx + Math.cos(a) * d, 0.6 + rnd() * 2.6, cy + Math.sin(a) * d, rnd() * TAU);

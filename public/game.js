@@ -475,7 +475,7 @@ export class Game {
         break;
       case 'signal':
         if (m.by !== this.me.id) ui.toast(t('signal'), { dur: C.SIGNAL_SHOW_S });
-        this.addMarker(M.CAVE.rescue.x, M.CAVE.rescue.y, '🔔', '#e9e2d0', C.SIGNAL_SHOW_S, 2.4, true);
+        { const cv = M.CAVES[m.cave | 0] || M.CAVE; this.addMarker(cv.rescue.x, cv.rescue.y, '🔔', '#e9e2d0', C.SIGNAL_SHOW_S, 2.4, true); }
         break;
       case 'ping': {
         const label = PING_ICON[m.ping] + ' ' + t('ping_' + m.ping);
@@ -868,7 +868,9 @@ export class Game {
     const anyJailed = s.players.some(p => p.r === 0 && p.j && !p.a);
     const carrying = s.tools.some(tl => tl.s === 1 && tl.by === me.id);
     const dShrine = d(M.SHRINE.x, M.SHRINE.y);
-    if (anyJailed && d(M.CAVE.rescue.x, M.CAVE.rescue.y) <= M.CAVE.rescue.r) f = { kind: 'rescue', id: 0 };
+    // 굴 입구: 그 굴에 갇힌 사람이 있을 때만 구출
+    const rescueCave = anyJailed && M.CAVES.find(c => d(c.rescue.x, c.rescue.y) <= c.rescue.r && s.players.some(p => p.r === 0 && p.j && !p.a && p.x !== undefined && M.nearestCave(p.x, p.y) === c));
+    if (rescueCave) f = { kind: 'rescue', id: rescueCave.id };
     else if (s.ritual >= 0 && dShrine <= C.RITUAL_RADIUS) f = { kind: 'ritual', id: 0 };
     else if (carrying && dShrine <= C.PLACE_RADIUS) f = { kind: 'place', id: 0 };
     if (!f) {
@@ -1234,7 +1236,7 @@ export class Game {
       s.sab.herbs.forEach(([x, y, tk]) => { if (!tk) dot(x, y, 3, '#8f8'); });
     }
     dot(M.SHRINE.x, M.SHRINE.y, 4, '#c9a');
-    dot(M.CAVE.x, M.CAVE.y, 4, '#a55');
+    for (const c of M.CAVES) dot(c.x, c.y, 4, '#a55');
     for (const r of this.remotes.values()) if (r.known) dot(r.x, r.y, 4, r.role === 'ghost' ? '#9cf' : r.jailed ? '#777' : r.hidden ? '#585' : '#fa5');
     dot(this.me.x, this.me.y, 5, '#fff');
     g.strokeStyle = '#fff'; g.beginPath(); g.moveTo(this.me.x * k, this.me.y * k);

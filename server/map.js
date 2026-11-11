@@ -37,6 +37,7 @@ export const PATHS = [
   [[70, 16], [82, 20], [88, 26]],
   [[58, 92], [70, 92], [76, 88], [82, 82]],
   [[34, 104], [26, 94], [22, 86], [16, 78]],
+  [[36, 30], [30, 23], [24, 19.6]], // 둘째 호랑이 굴(북서쪽)로 가는 길
 ];
 export const FOREST_PATHS = [10, 11, 7]; // 기획서의 11, 12, 8번 길(0부터 셈)
 
@@ -76,12 +77,21 @@ export const DANGSAN = { x: 50, y: 69, canopy: 3.2, trunk: 0.7 };
 export const SHRINE = { x: 80, y: 78, mound: 3.2, ring: 4.2, stones: 14, radius: 5 };
 export const WELL = { x: 35, y: 86, r: 1.3 };
 export const CLUE = { x: 60, y: 44, r: 2 };
-export const CAVE = {
-  x: 92, y: 11.5, rock: 6.2, jail: 3,
-  rescue: { x: 92, y: 16, r: 3 },
+// 호랑이 굴은 두 곳(북동쪽, 북서쪽). 잡힌 사람은 갇힌 사람이 적은 굴로 나뉘어 들어간다.
+const caveAt = (id, x, y) => ({
+  id, x, y, rock: 6.2, jail: 3,
+  rescue: { x, y: y + 4.5, r: 3 },
   zone: 8.6,
-  exit: { x: 92, y: 19.4 }, // 구출된 사람이 나오는 자리(바위 바깥)
-};
+  exit: { x, y: y + 7.9 }, // 구출된 사람이 나오는 자리(바위 바깥)
+});
+export const CAVES = [caveAt(0, 92, 11.5), caveAt(1, 24, 11.5)];
+export const CAVE = CAVES[0]; // 예전 코드 호환(첫째 굴)
+// 이 점에서 가장 가까운 굴
+export function nearestCave(x, y) {
+  let best = CAVES[0], bd = Infinity;
+  for (const c of CAVES) { const d = Math.hypot(x - c.x, y - c.y); if (d < bd) { bd = d; best = c; } }
+  return best;
+}
 
 export const GHOST_STARTS = [[62, 12], [66, 12], [70, 12]];
 export function ghostStart(i) {
@@ -198,7 +208,7 @@ export function generateForestTrees(seed) {
   for (let tries = 0; tries < 8000 && trees.length < FOREST_TREE_COUNT; tries++) {
     const x = 1 + rnd() * 118, y = 0.5 + rnd() * 21.5;
     if (!pointInPoly(x, y, FOREST_POLY)) continue;
-    if (Math.hypot(x - CAVE.x, y - CAVE.y) < 9) continue;
+    if (CAVES.some(c => Math.hypot(x - c.x, y - c.y) < 9)) continue;
     if (x >= 54 && x <= 78 && y >= 8 && y <= 17) continue;
     let bad = false;
     for (const pi of FOREST_PATHS) if (distToPolyline(x, y, PATHS[pi]) < 2 + PATH_WIDTH / 2) { bad = true; break; }
@@ -221,7 +231,7 @@ export function buildColliders(seed) {
   circles.push({ x: DANGSAN.x, y: DANGSAN.y, r: DANGSAN.trunk, ghost: true });
   circles.push({ x: SHRINE.x, y: SHRINE.y, r: SHRINE.mound, ghost: true });
   circles.push({ x: WELL.x, y: WELL.y, r: WELL.r, ghost: true });
-  circles.push({ x: CAVE.x, y: CAVE.y, r: CAVE.rock, ghost: true, cave: true });
+  for (const c of CAVES) circles.push({ x: c.x, y: c.y, r: c.rock, ghost: true, cave: true });
   for (const b of BUILDINGS) {
     // 집은 창귀도 지나갈 수 없다(창귀는 담장만 통과)
     rects.push({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, ghost: true });
@@ -301,9 +311,10 @@ export function inWallish(x, y, col) {
 
 // 감옥 안으로 제한
 export function clampJail(x, y, r) {
-  const dx = x - CAVE.x, dy = y - CAVE.y;
-  const d = Math.hypot(dx, dy);
-  const max = CAVE.jail - r;
-  if (d > max) { x = CAVE.x + (dx / d) * max; y = CAVE.y + (dy / d) * max; }
+  const c = nearestCave(x, y); // 갇힌 사람은 자기 굴 안에 있으므로 가장 가까운 굴이 자기 굴
+  const dx = x - c.x, dy = y - c.y;
+  const d = Math.hypot(dx, dy) || 1e-4;
+  const max = c.jail - r;
+  if (d > max) { x = c.x + (dx / d) * max; y = c.y + (dy / d) * max; }
   return [x, y];
 }

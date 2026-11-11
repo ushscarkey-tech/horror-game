@@ -92,7 +92,7 @@ function drawMap(cv) {
     g.strokeText(t(key), x * k, y * k - r - 11); g.fillText(t(key), x * k, y * k - r - 11);
   };
   g.font = '700 17px "Hiragino Sans","Noto Sans JP","Noto Sans KR",sans-serif';
-  place(M.CAVE.x, M.CAVE.y, 'place_cave', '#7a2a22', 16);
+  for (const c of M.CAVES) place(c.x, c.y, 'place_cave', '#7a2a22', 16);
   place(M.SHRINE.x, M.SHRINE.y, 'place_shrine', '#c08a4a', 12);
   place(M.WELL.x, M.WELL.y, 'place_well', '#4a7aa0');
   place(M.DANGSAN.x, M.DANGSAN.y, 'place_dangsan', '#2f5a3a');

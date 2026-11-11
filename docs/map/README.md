@@ -24,10 +24,10 @@
 
 - `semantic`: 게임 규칙에 쓰는 배치
   - `ground`(마을 땅, 바깥 숲 바닥, 북쪽 숲 다각형, 개울 동쪽 갈 수 없는 곳), `yard`(중앙 마당)
-  - `paths`(P0~P13, 폭 2.4, 꺾이는 점 목록, 숲길 여부, 길이), `stream`(폭 5.2, 중심선 점)
+  - `paths`(P0~P14, 폭 2.4, 꺾이는 점 목록, 숲길 여부, 길이), `stream`(폭 5.2, 중심선 점)
   - `buildings`(9채: 바닥 사각형, 기와/초가, 용마루 방향, 기단 0.6 + 벽 3 + 지붕 높이, 처마 내밈, 남쪽 창호문, 마루 위치·크기·높이, 불 켜진 집)
   - `walls`(W0~W8: 흙담 두께 0.5·높이 2.2·위에 기와, 돌담 두께 0.9·높이 1.2, 꼭짓점과 조각별 길이·각도), `gates`(담장 사이 문과 폭), `fence`(싸리 울타리)
-  - `dangsan_tree`, `shrine`(호식총 터), `well`, `clue_board`, `cave`(호랑이 굴, 감옥, 구출 구역), `jangseung`, `entrance`
+  - `dangsan_tree`, `shrine`(호식총 터), `well`, `clue_board`, `caves`(호랑이 굴 두 곳, 감옥, 구출 구역), `jangseung`, `entrance`
   - `human_starts`(20), `ghost_starts`(5), `lamps`(L0~L7), `tools`(도구 5종 × 후보지 3곳, ① 기본), `herb_spots`(E0~E5)
   - `hiding_spots`(H0~H48: 덤불, 짚더미, 장독, 마루), `bushes`, `haystacks`, `jangdok`
   - `trees`(T번호별 위치와 크기, 마을 안/밖), `colliders`(실제 충돌 원·사각형·선분), `grass_blades`(풀 개수)

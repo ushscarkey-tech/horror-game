@@ -204,7 +204,7 @@ export class Match {
     }
     if (p.jailed) [x, y] = M.clampJail(x, y, C.PLAYER_RADIUS);
     if (p.role === 'ghost' && C.GHOST_JAIL_KEEPOUT > 0) {
-      const d = dist(x, y, M.CAVE.rescue.x, M.CAVE.rescue.y);
+      const d = Math.min(...M.CAVES.map(c => dist(x, y, c.rescue.x, c.rescue.y)));
       if (d < C.GHOST_JAIL_KEEPOUT) { this.teleport(p, p.x, p.y); return; }
     }
     p.x = x; p.y = y; p.lastPosAt = t;
@@ -260,8 +260,9 @@ export class Match {
       if (!H || !p.jailed) return;
       if (now() < p.signalReadyAt) return fail('cooldown');
       p.signalReadyAt = now() + C.SIGNAL_COOLDOWN_S * 1000;
-      this.ev({ kind: 'signal', x: M.CAVE.x, y: M.CAVE.y, by: p.id }, this.toHumans);
-      this.sound('bell', M.CAVE.rescue.x, M.CAVE.rescue.y, 0.8);
+      const cv = M.nearestCave(p.x, p.y);
+      this.ev({ kind: 'signal', x: cv.x, y: cv.y, cave: cv.id, by: p.id }, this.toHumans);
+      this.sound('bell', cv.rescue.x, cv.rescue.y, 0.8);
       return;
     }
     if (kind === 'clue') {
@@ -301,9 +302,11 @@ export class Match {
         return p.carry.length > 0 && dist(p.x, p.y, M.SHRINE.x, M.SHRINE.y) <= C.PLACE_RADIUS + slack;
       case 'ritual':
         return this.ritualOpen && dist(p.x, p.y, M.SHRINE.x, M.SHRINE.y) <= C.RITUAL_RADIUS + slack;
-      case 'rescue':
-        return this.humans().some(q => q.jailed && !q.away) &&
-          dist(p.x, p.y, M.CAVE.rescue.x, M.CAVE.rescue.y) <= M.CAVE.rescue.r + slack;
+      case 'rescue': {
+        // 서 있는 굴 입구에 그 굴에 갇힌 사람이 있어야 한다
+        const cv = M.CAVES.find(c => dist(p.x, p.y, c.rescue.x, c.rescue.y) <= c.rescue.r + slack);
+        return !!cv && this.humans().some(q => q.jailed && !q.away && M.nearestCave(q.x, q.y) === cv);
+      }
       case 'lamp': {
         const L = M.LAMPS[iid | 0];
         return L && !this.lamps[iid | 0] && dist(p.x, p.y, L[0], L[1]) <= C.LAMP_RADIUS + slack;
@@ -352,15 +355,17 @@ export class Match {
         break;
       }
       case 'rescue': {
-        const jailed = this.humans().filter(q => q.jailed && !q.away).sort((a, b) => a.jailedAt - b.jailedAt);
+        // 구하는 사람이 서 있는 굴에서, 먼저 갇힌 사람부터 한 명
+        const cv = M.CAVES.reduce((b, c) => (dist(p.x, p.y, c.rescue.x, c.rescue.y) < dist(p.x, p.y, b.rescue.x, b.rescue.y) ? c : b));
+        const jailed = this.humans().filter(q => q.jailed && !q.away && M.nearestCave(q.x, q.y) === cv).sort((a, b) => a.jailedAt - b.jailedAt);
         const q = jailed[0];
         if (q) {
           q.jailed = false;
           const ang = this.rnd() * Math.PI - Math.PI / 2;
-          this.teleport(q, M.CAVE.exit.x + Math.sin(ang) * 1.5, M.CAVE.exit.y + Math.abs(Math.cos(ang)) * 0.8);
+          this.teleport(q, cv.exit.x + Math.sin(ang) * 1.5, cv.exit.y + Math.abs(Math.cos(ang)) * 0.8);
           this.stats.rescues++;
           this.ev({ kind: 'rescued', id: q.id, by: p.id });
-          this.sound('bell', M.CAVE.rescue.x, M.CAVE.rescue.y, 0.6);
+          this.sound('bell', cv.rescue.x, cv.rescue.y, 0.6);
         }
         break;
       }
@@ -407,8 +412,13 @@ export class Match {
     h.action = null;
     h.hidden = null; h.hidePrev = null;
     h.jailed = true; h.jailedAt = now();
+    // 갇힌 사람이 적은 굴로 나눠 넣는다(같으면 번갈아)
+    const counts = M.CAVES.map(c => this.humans().filter(q => q !== h && q.jailed && !q.away && M.nearestCave(q.x, q.y) === c).length);
+    const min = Math.min(...counts);
+    const opts = M.CAVES.filter((c, i) => counts[i] === min);
+    const cv = opts.length > 1 ? opts[this.stats.catches % opts.length] : opts[0];
     const a = this.rnd() * Math.PI * 2, rr = this.rnd() * 1.5;
-    this.teleport(h, M.CAVE.x + Math.cos(a) * rr, M.CAVE.y + Math.sin(a) * rr);
+    this.teleport(h, cv.x + Math.cos(a) * rr, cv.y + Math.sin(a) * rr);
     this.stats.catches++;
     this.ev({ kind: 'caught', id: h.id, by: by ? by.id : null, x: r2(px), y: r2(py) });
     this.sound('caught', px, py, 0.7);

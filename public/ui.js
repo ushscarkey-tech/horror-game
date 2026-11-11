@@ -1,5 +1,5 @@
 // HUD, 알림, 오버레이. 게임 로직은 game.js, 문구는 i18n.js.
-import { t } from './i18n.js';
+import { t, endingKey } from './i18n.js';
 import * as M from '/shared/map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -162,7 +162,7 @@ export const ui = {
     } else st.classList.add('hidden');
     $('endTitle').textContent = t('win_' + winner);
     $('endReason').textContent = t('reason_' + reason);
-    $('endText').textContent = t('ending_' + winner);
+    $('endText').textContent = t(endingKey(winner, reason));
     $('againBtn').disabled = !isHost;
     $('endNote').textContent = isHost ? '' : t('waitHostAgain');
     this.show('endOverlay');

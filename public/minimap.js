@@ -46,10 +46,12 @@ function drawBase(size) {
   g.strokeStyle = 'rgba(255,200,120,.7)'; g.lineWidth = Math.max(1, size / 300); g.beginPath(); g.arc(M.SHRINE.x * k, M.SHRINE.y * k, C.RITUAL_RADIUS * k, 0, 7); g.stroke();
   dot(M.WELL.x, M.WELL.y, 1.8, '#5a9ac8');
   dot(M.DANGSAN.x, M.DANGSAN.y, 2.6, '#3f7a4a');
-  dot(M.CAVE.x, M.CAVE.y, 5, '#6a2a22');
-  dot(M.CAVE.rescue.x, M.CAVE.rescue.y, M.CAVE.rescue.r, 'rgba(90,170,230,.55)');
-  g.strokeStyle = 'rgba(200,190,170,.7)'; g.setLineDash([3, 3]); g.lineWidth = 1;
-  g.beginPath(); g.arc(M.CAVE.x * k, M.CAVE.y * k, M.CAVE.zone * k, 0, 7); g.stroke(); g.setLineDash([]);
+  for (const c of M.CAVES) {
+    dot(c.x, c.y, 5, '#6a2a22');
+    dot(c.rescue.x, c.rescue.y, c.rescue.r, 'rgba(90,170,230,.55)');
+    g.strokeStyle = 'rgba(200,190,170,.7)'; g.setLineDash([3, 3]); g.lineWidth = 1;
+    g.beginPath(); g.arc(c.x * k, c.y * k, c.zone * k, 0, 7); g.stroke(); g.setLineDash([]);
+  }
   // 이름(작은 지도에도)
   const ja = getLang() === 'ja';
   const fpx = Math.round(size * 0.026);
@@ -64,7 +66,7 @@ function drawBase(size) {
   label(M.WELL.x, M.WELL.y - 3.6, t('place_well'));
   label(M.DANGSAN.x, M.DANGSAN.y - 4.6, t('place_dangsan'));
   g.fillStyle = '#ffb0a0';
-  label(M.CAVE.x - 1, M.CAVE.y + 10.5, t('place_cave'));
+  for (const c of M.CAVES) label(c.x - 1, c.y + 10.5, t('place_cave'));
   g.fillStyle = '#f6eedc';
   label(58, 116.5, t('place_entrance'));
   // 북쪽 표시
@@ -122,10 +124,19 @@ export class Minimap {
     const d = (x, y) => Math.hypot(x - me.x, y - me.y);
     const placed = s.tools.filter(tl => tl.s === 2).length;
     const anyJailed = s.players.some(p => p.r === 0 && p.j && !p.a && p.id !== me.id);
+    // 갇힌 사람이 있는 굴 중 나에게 가까운 곳
+    const jailCave = (() => {
+      let best = null, bd = Infinity;
+      for (const c of M.CAVES) {
+        if (!s.players.some(p => p.r === 0 && p.j && !p.a && p.id !== me.id && p.x !== undefined && M.nearestCave(p.x, p.y) === c)) continue;
+        const dd = d(c.exit.x, c.exit.y); if (dd < bd) { bd = dd; best = c; }
+      }
+      return best || M.CAVE;
+    })();
     if (me.role === 'ghost') {
       if (g.wakeLeft > 0) return { text: t('obj_ghost_wait') };
       if (s.ritual >= 0) return { text: t('obj_ghost_ritual'), x: M.SHRINE.x, y: M.SHRINE.y };
-      if (anyJailed) return { text: t('obj_ghost_guard'), x: M.CAVE.rescue.x, y: M.CAVE.rescue.y + 3, soft: true };
+      if (anyJailed) return { text: t('obj_ghost_guard'), x: jailCave.rescue.x, y: jailCave.rescue.y + 3, soft: true };
       return { text: t('obj_ghost_hunt') };
     }
     if (me.jailed) return { text: t('obj_jailed') };
@@ -133,7 +144,7 @@ export class Minimap {
     const carrying = s.tools.filter(tl => tl.s === 1 && tl.by === me.id).length;
     if (carrying) return { text: t('obj_carry', { n: carrying }), x: M.SHRINE.x, y: M.SHRINE.y };
     if ((g.fear || 0) > 0.55) return { text: t('obj_danger') };
-    if (anyJailed) return { text: t('obj_rescue'), x: M.CAVE.exit.x, y: M.CAVE.exit.y };
+    if (anyJailed) return { text: t('obj_rescue'), x: jailCave.exit.x, y: jailCave.exit.y };
     if (s.sab.plague) {
       if (s.sab.have >= C.PLAGUE_HERBS) return { text: t('obj_cure'), x: M.WELL.x, y: M.WELL.y };
       let best = null, bd = Infinity;

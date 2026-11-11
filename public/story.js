@@ -1,5 +1,5 @@
 // 시작 전: 역할 공개, 전설 이야기, 규칙. 끝난 뒤: 결말, 후일담, 기록.
-import { t, tl } from './i18n.js';
+import { t, tl, endingKey } from './i18n.js';
 import { ui, escapeHtml } from './ui.js';
 import { SHOTS, ROLE_SHOTS, TOUR } from './cinema.js';
 
@@ -80,8 +80,8 @@ export class StoryIntro {
       card.innerHTML = `<div class="tag">${escapeHtml(t('tourTag'))} · ${c.i + 1} / ${TOUR.length}</div><h2>${escapeHtml(t('tourName_' + c.key))}</h2><p>${escapeHtml(body)}</p>`;
       $('storyNext').textContent = t('next');
     } else if (c.type === 'win') {
-      const items = tl('win_' + this.role).map(s => `<li>${escapeHtml(s)}</li>`).join('');
-      card.innerHTML = `<div class="tag role-tag ${this.role}">${escapeHtml(t('youAre'))} ${escapeHtml(t('role_' + this.role))}</div><h2>${escapeHtml(t('win_title_' + this.role))}</h2><ul class="win">${items}</ul>`;
+      const items = tl('howto_' + this.role).map(s => `<li>${escapeHtml(s)}</li>`).join('');
+      card.innerHTML = `<div class="tag role-tag ${this.role}">${escapeHtml(t('youAre'))} ${escapeHtml(t('role_' + this.role))}</div><h2>${escapeHtml(t('howto_title_' + this.role))}</h2><ul class="win">${items}</ul>`;
       $('storyNext').textContent = t('next');
     } else if (c.type === 'legend') {
       const [title, body] = tl('story')[c.i];
@@ -131,7 +131,7 @@ export function playOutro({ winner, reason, stats, isHost, onDone }) {
   ui.show('outro');
   const card = $('outroCard');
   const cards = [
-    `<div class="tag">${escapeHtml(t('reason_' + reason))}</div><h2>${escapeHtml(t('win_' + winner))}</h2><p>${escapeHtml(t('ending_' + winner))}</p>`,
+    `<div class="tag">${escapeHtml(t('reason_' + reason))}</div><h2>${escapeHtml(t('win_' + winner))}</h2><p>${escapeHtml(t(endingKey(winner, reason)))}</p>`,
     `<p>${tl('epi_' + winner).map(escapeHtml).join('<br>')}</p>`,
   ];
   let i = -1, auto = 0, finished = false;
