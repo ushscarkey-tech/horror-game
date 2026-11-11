@@ -276,7 +276,7 @@ export class AudioEngine {
       let i = 0;
       this.testTimer = setInterval(() => {
         const a = i / 12 * Math.PI * 2;
-        this.s_ghostStep(at(Math.sin(a) * 4, Math.cos(a) * 4), 1.1);
+        this.s_ghostStep(at(Math.sin(a) * 4, Math.cos(a) * 4), 0.6); // 게임과 같은 크기
         if (++i > 12) clearInterval(this.testTimer);
       }, 500);
       return;
@@ -285,7 +285,7 @@ export class AudioEngine {
     const [r, f] = spots[kind] || [0, 4];
     let i = 0;
     this.testTimer = setInterval(() => {
-      if (kind === 'far') this.s_ghostStep(at(r, f), 1);
+      if (kind === 'far') this.s_ghostStep(at(r, f), 0.6); // 게임과 같은 크기
       else this.s_step(at(r, f), 1.2);
       if (++i >= (kind === 'far' ? 4 : 3)) clearInterval(this.testTimer);
     }, kind === 'far' ? 650 : 420);
@@ -433,7 +433,8 @@ export class AudioEngine {
   }
 
   // 위치가 있으면 HRTF 패너를 거친 출력 노드, 없으면 sfx
-  out(position, gain = 1) {
+  // far: 멀리서도 들려야 하는 소리(창귀 발소리). 거리에 따라 덜 줄어든다
+  out(position, gain = 1, far = false) {
     const ctx = this.ctx;
     const g = ctx.createGain();
     g.gain.value = Math.min(gain, 1.5);
@@ -441,9 +442,9 @@ export class AudioEngine {
       const p = ctx.createPanner();
       p.panningModel = this.panModel();
       p.distanceModel = 'inverse';
-      p.refDistance = 3;
+      p.refDistance = far ? 6 : 3;
       p.maxDistance = MAX_DIST;
-      p.rolloffFactor = 1.2;
+      p.rolloffFactor = far ? 0.7 : 1.2;
       if (p.positionX) { p.positionX.value = position.x; p.positionY.value = position.y; p.positionZ.value = position.z; }
       else p.setPosition(position.x, position.y, position.z);
       g.connect(p).connect(this.sfx);
@@ -528,14 +529,28 @@ export class AudioEngine {
     s.connect(f).connect(g).connect(this.out(pos, gain));
     s.start(t, Math.random() * 1.5, 0.12);
   }
+  // 창귀 발소리: 무겁게 쿵 하는 낮은 소리 + 맨발이 흙을 끄는 "스윽" + 짧은 바스락(방향을 알기 쉽게 높은 소리를 섞는다)
+  // 15m 밖에서도 들리고, 30m쯤에서 희미해진다. 사람 발소리(짧고 가벼운 소리)와 구별된다.
   s_ghostStep(pos, gain) {
     const ctx = this.ctx, t = ctx.currentTime;
+    const out = this.out(pos, gain, true);
+    // 쿵
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(78, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.22);
+    const og = ctx.createGain(); this.env(og, t, 0.012, 0.9, 0.3);
+    o.connect(og).connect(out); o.start(t); o.stop(t + 0.35);
+    // 끄는 소리
     const s = this.noiseSrc();
-    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 260; f.Q.value = 1.2;
-    const g = ctx.createGain();
-    this.env(g, t, 0.04, 0.45, 0.35);
-    s.connect(f).connect(g).connect(this.out(pos, gain));
-    s.start(t, Math.random() * 1.5, 0.45);
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(520, t); f.frequency.linearRampToValueAtTime(900, t + 0.3); f.Q.value = 0.9;
+    const g = ctx.createGain(); this.env(g, t + 0.03, 0.08, 0.9, 0.3);
+    s.connect(f).connect(g).connect(out);
+    s.start(t, Math.random() * 1.5, 0.5);
+    // 바스락
+    const s2 = this.noiseSrc();
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2400;
+    const g2 = ctx.createGain(); this.env(g2, t + 0.01, 0.004, 0.35, 0.06);
+    s2.connect(hp).connect(g2).connect(out);
+    s2.start(t, Math.random() * 1.5, 0.1);
   }
   // 벽 통과: 낮은 마찰음 "스윽"
   s_phase(pos, level = 1) {

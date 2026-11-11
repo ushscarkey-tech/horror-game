@@ -879,8 +879,8 @@ export class Game {
         const stride = r.role === 'ghost' ? 1.9 : r.run ? 1.7 : 1.3;
         if (r.stepAcc > stride) {
           r.stepAcc = 0;
-          if (r.role === 'ghost') this.audio.playSound('ghostStep', { x: r.x, y: 0.1, z: r.y }, 0.7);
-          else if (!r.hidden && !r.jailed) this.audio.playSound('step', { x: r.x, y: 0.1, z: r.y }, r.run ? 1.0 : 0.4);
+          if (r.role === 'ghost') this.audio.playSound('ghostStep', { x: r.x, y: 0.1, z: r.y }, 0.6);
+          else if (!r.hidden && !r.jailed) this.audio.playSound('step', { x: r.x, y: 0.1, z: r.y }, r.run ? 1.4 : 0.7);
         }
       }
       if (r.role === 'human' && !r.hidden && !r.jailed && !r.away) lit.push([r.x, r.y]);
