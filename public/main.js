@@ -8,7 +8,7 @@ import { getQuality, setQuality } from './post.js';
 import { Manual, Hints } from './help.js';
 import { Ash } from './ash.js';
 import { ui } from './ui.js';
-import { t, applyStatic, toggleLang, onLang, setVar } from './i18n.js';
+import { t, applyStatic, toggleLang, onLang, setVar, setLang, getLang } from './i18n.js';
 import { CONFIG as C } from '/shared/config.js';
 
 const $ = ui.$;
@@ -75,15 +75,80 @@ onLang(() => {
   if (game) { ui.menuControls(game.me.role); game.updateRoleHud(); }
 });
 
-// ---------------------------------------------------------------- 안전 안내(첫 접속 때 한 번)
-let seen = false;
-try { seen = localStorage.getItem('gmg_safety') === '1'; } catch {}
-if (!seen) ui.show('safety');
-$('safetyOk').onclick = () => {
-  try { localStorage.setItem('gmg_safety', '1'); } catch {}
-  ui.hide('safety');
-  audio.init();
+// ---------------------------------------------------------------- 슬라이더 채움(붉게 차오르는 부분)
+function paintRange(el) {
+  const min = +el.min || 0, max = +el.max || 1;
+  el.style.setProperty('--p', ((+el.value - min) / (max - min) * 100) + '%');
+}
+const paintRanges = () => document.querySelectorAll('input[type=range]').forEach(paintRange);
+document.addEventListener('input', (e) => { if (e.target.type === 'range') paintRange(e.target); }, true);
+
+// ---------------------------------------------------------------- 처음 설정(언어 → 안내 → 소리 보정)
+// 처음 접속 때 한 번 뜨고, 접속 화면의 '언어 · 소리 설정'이나 게임 메뉴의 '소리 보정'으로 다시 연다.
+const Setup = {
+  steps: ['lang', 'safety', 'sound'],
+  i: 0, only: null,
+  open(only) {
+    this.only = only || null;
+    this.i = only ? this.steps.indexOf(only) : 0;
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.sync();
+    ui.show('setup');
+    this.render();
+  },
+  render() {
+    const cur = this.steps[this.i];
+    document.querySelectorAll('#setup section').forEach(el => el.classList.toggle('on', el.dataset.step === cur));
+    document.querySelectorAll('#setup .steps span').forEach(el => el.classList.toggle('on', el.dataset.s === cur));
+    $('setup').querySelector('.steps').style.display = this.only ? 'none' : '';
+    $('setupBack').style.visibility = this.only || this.i === 0 ? 'hidden' : 'visible';
+    const last = this.only || this.i === this.steps.length - 1;
+    $('setupNext').textContent = last ? (this.only ? t('close') : t('setupDone')) : t('next');
+    document.querySelectorAll('#setup [data-lang]').forEach(b => b.classList.toggle('sel', b.dataset.lang === getLang()));
+    document.querySelectorAll('#setup [data-out]').forEach(b => b.classList.toggle('sel', b.dataset.out === audio.outMode));
+  },
+  // 슬라이더를 지금 값에 맞춘다
+  sync() {
+    $('sVolume').value = String(audio.volume);
+    $('sMusic').value = String(audio.music);
+    $('sSfx').value = String(audio.sfxVol);
+    $('sAmb').value = String(audio.ambVol);
+    $('sSwap').checked = audio.swapLR;
+    paintRanges();
+  },
+  next() {
+    if (this.only || this.i >= this.steps.length - 1) return this.close();
+    this.i++; this.render();
+  },
+  close() {
+    try { localStorage.setItem('gmg_setup', '1'); localStorage.setItem('gmg_safety', '1'); } catch {}
+    clearInterval(audio.testTimer);
+    ui.hide('setup');
+    $('volume').value = String(audio.volume); $('music').value = String(audio.music);
+    paintRanges();
+  },
 };
+$('setupNext').onclick = () => Setup.next();
+$('setupBack').onclick = () => { if (Setup.i > 0) { Setup.i--; Setup.render(); } };
+document.querySelectorAll('#setup [data-lang]').forEach(b => { b.onclick = () => { setLang(b.dataset.lang); Setup.render(); setTimeout(() => Setup.next(), 250); }; });
+document.querySelectorAll('#setup [data-out]').forEach(b => { b.onclick = () => { audio.setOutMode(b.dataset.out); Setup.render(); }; });
+document.querySelectorAll('#setup [data-test]').forEach(b => {
+  b.onclick = () => {
+    audio.init(); audio.testSound(b.dataset.test);
+    b.classList.add('playing'); setTimeout(() => b.classList.remove('playing'), b.dataset.test === 'circle' ? 6500 : 2600);
+  };
+});
+$('sVolume').oninput = (e) => audio.setVolume(+e.target.value);
+$('sMusic').oninput = (e) => audio.setMusic(+e.target.value);
+$('sSfx').oninput = (e) => audio.setSfx(+e.target.value);
+$('sAmb').oninput = (e) => audio.setAmb(+e.target.value);
+$('sSwap').onchange = (e) => audio.setSwap(e.target.checked);
+$('setupBtn').onclick = () => { audio.init(); Setup.open(); };
+$('menuSound').onclick = () => { audio.init(); Setup.open('sound'); };
+onLang(() => { if (ui.visible('setup')) Setup.render(); });
+let setupDone = false;
+try { setupDone = localStorage.getItem('gmg_setup') === '1'; } catch {}
+if (!setupDone && params.get('test') !== '1') Setup.open();
 
 // ---------------------------------------------------------------- 접속
 try { $('nameInput').value = localStorage.getItem('gmg_name') || ''; } catch {}
@@ -314,6 +379,7 @@ $('menuResume').onclick = () => game && game.lock();
 $('volume').value = String(audio.volume);
 $('volume').max = '1';
 $('volume').oninput = (e) => audio.setVolume(+e.target.value);
+paintRanges();
 $('menuLeave').onclick = () => {
   if (confirm(t('leaveConfirm'))) net.send({ t: 'leave' });
 };

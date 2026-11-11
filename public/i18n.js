@@ -697,6 +697,54 @@ Object.assign(STR.ja, {
   caughtBy_me: '{name} を捕まえた',
 });
 
+// ---------------------------------------------------------------- 처음 설정과 소리 보정
+Object.assign(STR.ko, {
+  setupBtn: '언어 · 소리 설정',
+  back: '이전',
+  setupDone: '시작하기',
+  sndTitle: '소리 보정',
+  sndIntro: '이 게임은 소리로 창귀의 위치를 알아내는 게 중요합니다. 1분만 맞춰 두면 발소리 방향과 거리가 정확하게 들립니다.',
+  sndOut: '무엇으로 듣나요?',
+  sndPhones: '이어폰 · 헤드폰 (권장)',
+  sndSpeakers: '스피커',
+  sndStep1: '① 크기 맞추기',
+  sndFar: '▶ 15m 밖 창귀 발소리',
+  sndFarNote: '버튼을 누르면 15m 밖에서 창귀 발소리가 네 번 납니다. 이 소리가 "겨우 들릴" 만큼 볼륨을 맞추세요. 그보다 작으면 멀리서 다가오는 창귀를 놓칩니다.',
+  sndSfx: '효과음',
+  sndAmb: '주변 소리',
+  sndStep2: '② 방향 확인',
+  sndFront: '앞',
+  sndLeft: '◀ 왼쪽',
+  sndRight: '오른쪽 ▶',
+  sndBack: '뒤',
+  sndCircle: '한 바퀴',
+  sndSwap: '왼쪽과 오른쪽이 반대로 들려요',
+  sndDirNote: '왼쪽 버튼 소리가 오른쪽에서 들리면 위 칸을 켜세요. 앞과 뒤는 이어폰으로만 구분됩니다(스피커는 좌우만). "한 바퀴"를 누르면 발소리가 앞 → 오른쪽 → 뒤 → 왼쪽으로 돕니다.',
+});
+Object.assign(STR.ja, {
+  setupBtn: '言語・音の設定',
+  back: '戻る',
+  setupDone: 'はじめる',
+  sndTitle: '音の調整',
+  sndIntro: 'このゲームでは音で倀鬼の位置を知ることが大切です。1分だけ合わせておけば、足音の方向と距離が正確に聞こえます。',
+  sndOut: '何で聞きますか？',
+  sndPhones: 'イヤホン・ヘッドホン（推奨）',
+  sndSpeakers: 'スピーカー',
+  sndStep1: '① 音量を合わせる',
+  sndFar: '▶ 15m先の倀鬼の足音',
+  sndFarNote: 'ボタンを押すと15m先で倀鬼の足音が4回鳴ります。この音が「かろうじて聞こえる」くらいに音量を合わせてください。それより小さいと、遠くから近づく倀鬼に気づけません。',
+  sndSfx: '効果音',
+  sndAmb: '環境音',
+  sndStep2: '② 方向を確かめる',
+  sndFront: '前',
+  sndLeft: '◀ 左',
+  sndRight: '右 ▶',
+  sndBack: '後ろ',
+  sndCircle: '一周',
+  sndSwap: '左右が逆に聞こえる',
+  sndDirNote: '左ボタンの音が右から聞こえたら上の欄をオンにしてください。前と後ろはイヤホンでのみ区別できます（スピーカーは左右のみ）。「一周」を押すと足音が前 → 右 → 後ろ → 左と回ります。',
+});
+
 // 배열 문구(이야기 카드, 규칙)
 export function tl(key) {
   const v = STR[lang][key] ?? STR.ko[key] ?? [];

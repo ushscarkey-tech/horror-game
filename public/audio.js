@@ -28,7 +28,16 @@ export class AudioEngine {
     try { const v = parseFloat(localStorage.getItem('gmg_music')); if (v >= 0 && v <= 1) this.music = v; } catch {}
     this.bgmMode = null;
     this.ghostVoices = new Map();
+    // 소리 보정 설정(처음 설정 창이나 메뉴에서 바꾼다)
+    const num = (k, d) => { try { const v = parseFloat(localStorage.getItem(k)); if (v >= 0 && v <= 1) return v; } catch {} return d; };
+    this.sfxVol = num('gmg_sfx', 1);     // 효과음(발소리, 창귀 숨소리 등)
+    this.ambVol = num('gmg_amb', 1);     // 주변 소리(풀벌레, 바람)
+    this.swapLR = false; this.outMode = 'phones';
+    try { this.swapLR = localStorage.getItem('gmg_swap') === '1'; if (localStorage.getItem('gmg_out') === 'speakers') this.outMode = 'speakers'; } catch {}
+    this.listenerFwd = { x: 0, y: 0, z: -1 };
   }
+  // 헤드폰이면 HRTF(앞뒤까지 구분), 스피커면 좌우만 나누는 방식이 더 또렷하다
+  panModel() { return this.outMode === 'speakers' ? 'equalpower' : 'HRTF'; }
 
   // 사용자 입력 뒤에 한 번 호출(브라우저 자동 재생 정책)
   init() {
@@ -56,12 +65,20 @@ export class AudioEngine {
     this.limiter = ctx.createDynamicsCompressor();
     this.limiter.threshold.value = -3; this.limiter.knee.value = 0; this.limiter.ratio.value = 20;
     this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
-    this.comp.connect(this.makeup).connect(this.master).connect(this.ceiling).connect(this.limiter).connect(ctx.destination);
+    // 마지막에 좌우를 바꿀 수 있는 단(이어폰을 반대로 꼈거나 좌우가 바뀐 장치)
+    this.split = ctx.createChannelSplitter(2);
+    this.merge = ctx.createChannelMerger(2);
+    this.comp.connect(this.makeup).connect(this.master).connect(this.ceiling).connect(this.limiter).connect(this.split);
+    this.wireLR();
+    this.merge.connect(ctx.destination);
     this.sfx = ctx.createGain();
+    this.sfx.gain.value = this.sfxVol;
     this.sfx.connect(this.comp);
+    this.ambBus = ctx.createGain(); this.ambBus.gain.value = this.ambVol;
+    this.ambBus.connect(this.comp);
     this.amb = ctx.createGain();
     this.amb.gain.value = 0;
-    this.amb.connect(this.comp);
+    this.amb.connect(this.ambBus);
     this.noise = this.makeNoise();
     this.reverb = ctx.createConvolver();
     this.reverb.buffer = this.makeImpulse(4.5);
@@ -213,6 +230,67 @@ export class AudioEngine {
     o.connect(g).connect(this.heart); o.start(t); o.stop(t + 0.25);
   }
 
+  // ------------------------------------------------------------ 소리 보정
+  wireLR() {
+    try { this.split.disconnect(); } catch {}
+    this.split.connect(this.merge, 0, this.swapLR ? 1 : 0);
+    this.split.connect(this.merge, 1, this.swapLR ? 0 : 1);
+  }
+  setSwap(on) {
+    this.swapLR = !!on;
+    try { localStorage.setItem('gmg_swap', on ? '1' : '0'); } catch {}
+    if (this.ctx) this.wireLR();
+  }
+  setOutMode(m) {
+    this.outMode = m === 'speakers' ? 'speakers' : 'phones';
+    try { localStorage.setItem('gmg_out', this.outMode); } catch {}
+    for (const v of this.ghostVoices.values()) v.p.panningModel = this.panModel();
+  }
+  setSfx(v) {
+    this.sfxVol = v;
+    try { localStorage.setItem('gmg_sfx', String(v)); } catch {}
+    if (this.ctx) this.sfx.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+  }
+  setAmb(v) {
+    this.ambVol = v;
+    try { localStorage.setItem('gmg_amb', String(v)); } catch {}
+    if (this.ctx) this.ambBus.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+  }
+  // 듣는 사람 기준 위치(오른쪽 x, 앞 f 미터)를 실제 좌표로 바꾼다
+  relPos(right, front, up = 0) {
+    const f = this.listenerFwd, p = this.listenerPos;
+    const fl = Math.hypot(f.x, f.z) || 1, fx = f.x / fl, fz = f.z / fl;
+    // 오른쪽 = 앞 x 위(0,1,0)
+    const rx = -fz, rz = fx;
+    return { x: p.x + rx * right + fx * front, y: p.y + up, z: p.z + rz * right + fz * front };
+  }
+  // 보정용 시험 소리. kind: far(멀리 창귀 발소리) left right front back circle
+  testSound(kind) {
+    if (!this.ctx) return;
+    this.unlock();
+    if (!this.inGame) this.setListener({ x: 0, y: 1.6, z: 0 }, { x: 0, y: 0, z: -1 }, { x: 0, y: 1, z: 0 });
+    clearInterval(this.testTimer);
+    const at = (right, front) => this.relPos(right, front);
+    if (kind === 'circle') {
+      // 창귀 발소리가 앞 → 오른쪽 → 뒤 → 왼쪽으로 한 바퀴(6초)
+      let i = 0;
+      this.testTimer = setInterval(() => {
+        const a = i / 12 * Math.PI * 2;
+        this.s_ghostStep(at(Math.sin(a) * 4, Math.cos(a) * 4), 1.1);
+        if (++i > 12) clearInterval(this.testTimer);
+      }, 500);
+      return;
+    }
+    const spots = { left: [-4, 0], right: [4, 0], front: [0, 4], back: [0, -4], far: [0, 15] };
+    const [r, f] = spots[kind] || [0, 4];
+    let i = 0;
+    this.testTimer = setInterval(() => {
+      if (kind === 'far') this.s_ghostStep(at(r, f), 1);
+      else this.s_step(at(r, f), 1.2);
+      if (++i >= (kind === 'far' ? 4 : 3)) clearInterval(this.testTimer);
+    }, kind === 'far' ? 650 : 420);
+  }
+
   // ------------------------------------------------------------ 추격(창귀가 다가올 때)
   // level 0~1. 높은 현악 떨림(불협 화음)이 서서히 차오르고, 달리면 내 헐떡이는 숨소리가 섞인다.
   setChase(level, running) {
@@ -290,7 +368,7 @@ export class AudioEngine {
     if (!v && on) {
       const ctx = this.ctx;
       const p = ctx.createPanner();
-      p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 2; p.maxDistance = 30; p.rolloffFactor = 1.6;
+      p.panningModel = this.panModel(); p.distanceModel = 'inverse'; p.refDistance = 2; p.maxDistance = 30; p.rolloffFactor = 1.6;
       const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
       const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 520; bp.Q.value = 1.4;
       const breath = ctx.createGain(); breath.gain.value = 0;
@@ -342,7 +420,8 @@ export class AudioEngine {
     if (!this.ctx) return;
     const L = this.ctx.listener;
     const t = this.ctx.currentTime;
-    this.listenerPos = pos;
+    this.listenerPos = { x: pos.x, y: pos.y, z: pos.z };
+    this.listenerFwd = { x: fwd.x, y: fwd.y, z: fwd.z };
     if (L.positionX) {
       L.positionX.setTargetAtTime(pos.x, t, 0.02); L.positionY.setTargetAtTime(pos.y, t, 0.02); L.positionZ.setTargetAtTime(pos.z, t, 0.02);
       L.forwardX.setTargetAtTime(fwd.x, t, 0.02); L.forwardY.setTargetAtTime(fwd.y, t, 0.02); L.forwardZ.setTargetAtTime(fwd.z, t, 0.02);
@@ -360,7 +439,7 @@ export class AudioEngine {
     g.gain.value = Math.min(gain, 1.5);
     if (position) {
       const p = ctx.createPanner();
-      p.panningModel = 'HRTF';
+      p.panningModel = this.panModel();
       p.distanceModel = 'inverse';
       p.refDistance = 3;
       p.maxDistance = MAX_DIST;
@@ -417,7 +496,7 @@ export class AudioEngine {
     const src = ctx.createBufferSource(); src.buffer = this.noise; src.loop = true;
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 280;
     const wg = ctx.createGain(); wg.gain.value = 0.02;
-    src.connect(lp).connect(wg).connect(this.comp);
+    src.connect(lp).connect(wg).connect(this.ambBus);
     src.start();
     this.amb.gain.setTargetAtTime(1, ctx.currentTime, 1.5);
   }

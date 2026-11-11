@@ -149,8 +149,8 @@ export function prismGeometry() {
 }
 
 // ---------------------------------------------------------------- 건물
-const GIWA = new Set(['seodang', 'sarang', 'granary']);
-const LIT = new Set(['house2', 'house3', 'sarang']); // 안에 불이 켜진 집
+export const GIWA = new Set(['seodang', 'sarang', 'granary']); // 기와지붕(나머지는 초가)
+export const LIT = new Set(['house2', 'house3', 'sarang']); // 안에 불이 켜진 집
 
 export function makeBuilding(b) {
   const B = M.BUILDING;

@@ -96,6 +96,26 @@
   .modal .box { width: min(520px, 100%); background: var(--ink-2); border: 1px solid #3a2420; padding: 28px; box-shadow: 0 0 80px rgba(80,0,0,.35); }
   .modal h2 { font-family: var(--serif); font-weight: 700; margin: 0 0 14px; font-size: 22px; letter-spacing: .1em; color: #e9c9bc; }
   .modal p { line-height: 1.8; color: var(--paper); margin: 0 0 22px; }
+  #setup { z-index: 60; }
+  .setup { width: min(600px, 100%) !important; max-height: calc(100vh - 32px); overflow-y: auto; }
+  .setup section { display: none; } .setup section.on { display: block; }
+  .setup .steps { display: flex; gap: 8px; margin-bottom: 16px; }
+  .setup .steps span { width: 26px; height: 26px; border: 1px solid #4a3430; border-radius: 50%; display: grid; place-items: center; font-size: 12px; color: var(--paper-dim); }
+  .setup .steps span.on { background: #6a1e18; border-color: #a04030; color: #fff; }
+  .setup .field { display: block; margin: 16px 0 8px; }
+  .setup .seg { display: flex; gap: 8px; } .setup .seg .btn { flex: 1; }
+  .setup .seg.big .btn { padding: 22px 10px; font-size: 20px; }
+  .setup .seg .btn.sel { border-color: #c0603a; background: #3a1410; color: #fff; }
+  .setup .vol { display: grid; grid-template-columns: 76px 1fr auto; gap: 10px; align-items: center; margin: 6px 0; font-size: 14px; }
+  .setup .vol input { width: 100%; }
+  .setup .dirpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 360px; }
+  .setup .dirpad [data-test="front"] { grid-area: 1 / 2; } .setup .dirpad [data-test="left"] { grid-area: 2 / 1; }
+  .setup .dirpad [data-test="circle"] { grid-area: 2 / 2; } .setup .dirpad [data-test="right"] { grid-area: 2 / 3; }
+  .setup .dirpad [data-test="back"] { grid-area: 3 / 2; }
+  .setup .btn.small { padding: 8px 10px; font-size: 13px; }
+  .setup .btn.playing { border-color: #c0603a; color: #fff; }
+  .setup .note { font-size: 13px; color: var(--paper-dim); line-height: 1.6; margin: 6px 0; }
+  .setup .btns { display: flex; justify-content: space-between; gap: 10px; margin-top: 22px; }
 
   /* ---------- 로비 ---------- */
   #lobby .panel { width: min(540px, 100%); }
@@ -218,7 +238,32 @@
   #clickToPlay { position: fixed; inset: 0; display: grid; place-items: center; z-index: 26; cursor: pointer; background: rgba(3,2,3,.4); font-family: var(--serif); font-size: 20px; letter-spacing: .3em; }
   #menu .box { text-align: left; background: var(--ink-2); border: 1px solid #3a2420; padding: 26px; width: min(440px, 100%); box-shadow: 0 0 80px rgba(80,0,0,.35); }
   #menu h2 { font-size: 40px; text-align: left; margin-bottom: 10px; }
-  #menu input[type=range] { width: 100%; accent-color: var(--blood-hi); }
+  #menu input[type=range] { width: 100%; }
+  /* 슬라이더: 먹선 위에 핏빛으로 차오르는 줄, 손잡이는 작은 청사초롱(붉은 덮개, 불 켜진 한지, 푸른 아래) */
+  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; height: 28px; margin: 0; cursor: pointer; --p: 50%; }
+  input[type=range]:focus { outline: none; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 2px;
+    background: linear-gradient(90deg, #5a0e0a 0%, #b0281c var(--p), rgba(230,223,207,.14) var(--p), rgba(230,223,207,.08) 100%);
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.6), 0 0 10px rgba(140,20,14,.25);
+  }
+  input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: rgba(230,223,207,.1); box-shadow: inset 0 0 0 1px rgba(0,0,0,.6); }
+  input[type=range]::-moz-range-progress { height: 4px; border-radius: 2px; background: linear-gradient(90deg, #5a0e0a, #b0281c); }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 14px; height: 22px; margin-top: -9px; border-radius: 4px 4px 5px 5px;
+    background: linear-gradient(180deg, #8e241c 0 26%, #ffd9a0 26% 68%, #263a74 68% 100%);
+    border: 1px solid #1a0c0a;
+    box-shadow: 0 0 10px 2px rgba(255,170,90,.45), 0 0 2px rgba(0,0,0,.9);
+    transition: box-shadow .2s, transform .2s;
+  }
+  input[type=range]::-moz-range-thumb {
+    width: 14px; height: 22px; border-radius: 4px 4px 5px 5px;
+    background: linear-gradient(180deg, #8e241c 0 26%, #ffd9a0 26% 68%, #263a74 68% 100%);
+    border: 1px solid #1a0c0a; box-shadow: 0 0 10px 2px rgba(255,170,90,.45);
+  }
+  input[type=range]:hover::-webkit-slider-thumb, input[type=range]:active::-webkit-slider-thumb { box-shadow: 0 0 16px 4px rgba(255,180,100,.6), 0 0 2px rgba(0,0,0,.9); transform: scale(1.08); }
+  input[type=range]:hover::-moz-range-thumb { box-shadow: 0 0 16px 4px rgba(255,180,100,.6); }
+  input[type=range]:focus-visible::-webkit-slider-thumb { outline: 1px solid #e6dfcf; outline-offset: 2px; }
   #menu .btns { justify-content: flex-start; margin-top: 18px; }
   #endOverlay .reason { color: var(--paper-dim); font-size: 15px; margin-bottom: 8px; }
 
@@ -364,12 +409,50 @@
 <div id="grain"></div>
 <button id="langBtn" data-i18n="lang">한국어</button>
 
-<!-- 안전 안내 -->
-<div id="safety" class="modal hidden">
-  <div class="box">
-    <h2 data-i18n="safetyTitle"></h2>
-    <p data-i18n="safety"></p>
-    <button class="btn primary" id="safetyOk" data-i18n="safetyOk"></button>
+<!-- 처음 설정: 언어 → 안내 → 소리 보정 -->
+<div id="setup" class="modal hidden">
+  <div class="box setup">
+    <div class="steps"><span data-s="lang">1</span><span data-s="safety">2</span><span data-s="sound">3</span></div>
+    <section data-step="lang">
+      <h2>언어 · 言語</h2>
+      <div class="seg big">
+        <button class="btn" data-lang="ko">한국어</button>
+        <button class="btn" data-lang="ja">日本語</button>
+      </div>
+    </section>
+    <section data-step="safety">
+      <h2 data-i18n="safetyTitle"></h2>
+      <p data-i18n="safety"></p>
+    </section>
+    <section data-step="sound">
+      <h2 data-i18n="sndTitle"></h2>
+      <p class="note" data-i18n="sndIntro"></p>
+      <label class="field" data-i18n="sndOut"></label>
+      <div class="seg">
+        <button class="btn" data-out="phones" data-i18n="sndPhones"></button>
+        <button class="btn" data-out="speakers" data-i18n="sndSpeakers"></button>
+      </div>
+      <label class="field"><span data-i18n="sndStep1"></span></label>
+      <div class="vol"><span data-i18n="volume"></span><input type="range" id="sVolume" min="0" max="1" step="0.01"><button class="btn small" data-test="far" data-i18n="sndFar"></button></div>
+      <p class="note" data-i18n="sndFarNote"></p>
+      <div class="vol"><span data-i18n="sndSfx"></span><input type="range" id="sSfx" min="0" max="1" step="0.01"></div>
+      <div class="vol"><span data-i18n="music"></span><input type="range" id="sMusic" min="0" max="1" step="0.01"></div>
+      <div class="vol"><span data-i18n="sndAmb"></span><input type="range" id="sAmb" min="0" max="1" step="0.01"></div>
+      <label class="field"><span data-i18n="sndStep2"></span></label>
+      <div class="dirpad">
+        <button class="btn small" data-test="front" data-i18n="sndFront"></button>
+        <button class="btn small" data-test="left" data-i18n="sndLeft"></button>
+        <button class="btn small" data-test="circle" data-i18n="sndCircle"></button>
+        <button class="btn small" data-test="right" data-i18n="sndRight"></button>
+        <button class="btn small" data-test="back" data-i18n="sndBack"></button>
+      </div>
+      <label class="check"><input type="checkbox" id="sSwap"> <span data-i18n="sndSwap"></span></label>
+      <p class="note" data-i18n="sndDirNote"></p>
+    </section>
+    <div class="btns">
+      <button class="btn ghostly" id="setupBack" data-i18n="back"></button>
+      <button class="btn primary" id="setupNext" data-i18n="next"></button>
+    </div>
   </div>
 </div>
 
@@ -401,6 +484,7 @@
     <div class="links">
       <button class="btn ghostly" id="practiceBtn" data-i18n="practice"></button>
       <button class="btn ghostly" id="helpBtn" data-i18n="help"></button>
+      <button class="btn ghostly" id="setupBtn" data-i18n="setupBtn"></button>
     </div>
     <div class="status" id="connectStatus"></div>
     <p class="note" data-i18n="earphones"></p>
@@ -540,6 +624,7 @@
     <div class="btns">
       <button class="btn primary" id="menuResume" data-i18n="resume"></button>
       <button class="btn ghostly" id="menuHelp" data-i18n="help"></button>
+      <button class="btn" id="menuSound" data-i18n="sndTitle"></button>
       <button class="btn" id="menuLang" data-i18n="lang"></button>
       <button class="btn" id="menuLeave" data-i18n="leaveGame"></button>
     </div>

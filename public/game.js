@@ -4,7 +4,7 @@ import * as M from '/shared/map.js';
 import { CONFIG as C } from '/shared/config.js';
 import * as A from './assets.js';
 import { createWorld } from './world.js';
-import { makeRenderer, View, getQuality } from './post.js';
+import { makeRenderer, View, setupMoonShadows, getQuality } from './post.js';
 import { SHOTS, shotCamera, TOUR_LABELS } from './cinema.js';
 import { Minimap } from './minimap.js';
 import { IS_TOUCH, TouchControls } from './touch.js';
@@ -26,6 +26,7 @@ export class Game {
     this.quality = getQuality();
     this.net = net;
     this.audio = audio;
+    audio.inGame = true;
     this.code = code;
     this.getHost = getHost;
     this.debug = debug;
@@ -48,6 +49,11 @@ export class Game {
 
     this.initRenderer();
     this.buildWorld();
+    if (this.quality === 'high') {
+      setupMoonShadows(this.renderer, this.scene, this.world.moon);
+      this.shadowBakeAt = performance.now() + 1500; // 물건이 다 놓인 뒤 한 번 더 굽는다
+      this.perf = { n: 0, slow: 0, stage: 0 };
+    }
     this.minimap = new Minimap(this);
     if (IS_TOUCH) this.touchCtl = new TouchControls(this);
     this.buildTourLabels();
@@ -723,7 +729,28 @@ export class Game {
     this.updateHud(now);
     this.minimap.update(now);
     this.view.render();
+    if (this.shadowBakeAt && now > this.shadowBakeAt) { this.renderer.shadowMap.needsUpdate = true; this.shadowBakeAt = 0; }
+    if (this.perf) this.watchPerf(dt);
     if (this.debug) this.drawDebug();
+  }
+
+  // 높음 품질에서 프레임이 계속 떨어지면(40fps 아래가 대부분) 무거운 것부터 하나씩 끈다:
+  // 1단계 달빛 그림자, 2단계 마무리 색 보정. 탭을 내렸다 온 순간처럼 튀는 프레임은 세지 않는다.
+  watchPerf(dt) {
+    const P = this.perf;
+    if (document.hidden || dt > 0.15) return;
+    P.n++; if (dt > 1 / 40) P.slow++;
+    if (P.n < 240) return;
+    const bad = P.slow / P.n > 0.6;
+    P.n = 0; P.slow = 0;
+    if (!bad || P.stage >= 2) return;
+    P.stage++;
+    if (P.stage === 1) {
+      this.world.moon.castShadow = false;
+      this.renderer.shadowMap.enabled = false;
+      this.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
+    } else if (this.view.grade) this.view.grade.enabled = false;
+    console.info('graphics: lowered to stage', P.stage);
   }
 
   updateLocal(dt, now) {
@@ -923,17 +950,21 @@ export class Game {
     const lampsOut = !!(s && s.sab && s.sab.lamps);
     this.world.setCinemaLight(cl, lampsOut ? 0.6 : this.world.playMoon);
     this.renderer.toneMappingExposure = 1.85 + 0.25 * cl;
+    let fogT;
     if (cl > 0.5) {
       this.world.setAmbient('cinema', 2.4);
-      this.scene.fog.density = 0.008;
+      fogT = 0.008;
     } else if (H) {
       this.world.setAmbient('play', (lampsOut ? 1.2 : 2.1) + 0.45 * k);
-      this.scene.fog.density = (lampsOut ? 0.032 : 0.017) - 0.005 * k;
+      fogT = (lampsOut ? 0.032 : 0.017) - 0.005 * k;
     } else {
       // 창귀 시야: 조금 더 멀리, 푸르게
       this.world.setAmbient('ghost', 2.2 + 0.4 * k);
-      this.scene.fog.density = 0.017;
+      fogT = 0.017;
     }
+    // 안개 짙기는 몇 초에 걸쳐 바뀐다(등불 끄기, 새벽 등으로 갑자기 바뀌지 않게)
+    const fg = this.scene.fog;
+    fg.density += (fogT - fg.density) * (1 - Math.exp(-dt * (cl > 0.5 ? 3 : 0.8)));
 
     // 내 등불
     const dark = s && s.sab.lamps;
@@ -1167,6 +1198,7 @@ export class Game {
   }
 
   dispose() {
+    this.audio.inGame = false;
     this.audio.stopChase && this.audio.stopChase();
     { const gd = ui.$('ghostDir'); if (gd) gd.style.opacity = '0'; }
     this.disposed = true;
