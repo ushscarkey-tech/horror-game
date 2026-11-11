@@ -32,8 +32,18 @@ export const CONFIG = {
 
   // ---- 이동 ----
   SPEED_WALK: 4.3,
-  SPEED_RUN: 6.3,
-  SPEED_GHOST: 6.7,
+  SPEED_RUN: 6.3,              // 기력이 있을 때만(아래 STAMINA)
+  SPEED_CROUCH: 2.4,           // 웅크려 걷기(C): 발소리가 나지 않는다
+  SPEED_GHOST: 5.4,            // 걷는 사람보다 빠르고 달리는 사람보다 느리다
+  // 달리기 기력(사람): 가득 찬 상태에서 이만큼 달릴 수 있고, 쉬면 이만큼 걸려 다시 찬다
+  STAMINA_RUN_S: 6,
+  STAMINA_REGEN_S: 9,
+  STAMINA_RESUME: 0.3,         // 다 쓰면 이만큼 찰 때까지 못 달린다
+  EYE_HEIGHT_CROUCH: 1.05,
+  // 돌 던지기(T): 앞으로 던져 떨어진 곳에서 소리가 난다. 창귀를 꾀는 데 쓴다
+  STONE_USES: 3,
+  STONE_COOLDOWN_S: 12,
+  STONE_RANGE: 14,
   PLAGUE_SPEED_MUL: 0.75,
   PLAYER_RADIUS: 0.35,
   EYE_HEIGHT: 1.6,
@@ -128,5 +138,9 @@ export const CONFIG = {
 
   // ---- 봇 ----
   BOT_ABILITY_EVERY_S: 5,
+  BOT_SEE: 22,                 // 봇 창귀가 사람을 알아보는 거리
+  BOT_SEE_CROUCH: 9,           // 웅크린 사람
+  BOT_HEAR_RUN: 26,            // 달리는 발소리를 듣는 거리
+  BOT_HEAR_STONE: 40,          // 돌 떨어지는 소리를 듣는 거리
   BOT_SEARCH_CHANCE: 0.3,
 };

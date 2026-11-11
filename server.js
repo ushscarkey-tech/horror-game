@@ -237,6 +237,7 @@ function handle(ws, m) {
     case 'interact': if (room.match && room.state === 'play') room.match.onInteract(me.id, m); return;
     case 'ability': if (room.match && room.state === 'play') room.match.onAbility(me.id, m); return;
     case 'ping': if (room.match && room.state === 'play') room.match.onPing(me.id, m); return;
+    case 'throw': if (room.match && room.state === 'play') room.match.onThrow(me.id); return;
     case 'ready': if (room.match && room.state === 'play') room.match.onReady(me.id); return;
   }
 }

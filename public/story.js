@@ -15,6 +15,8 @@ export class StoryIntro {
     // 마을 둘러보기: 장소마다 무엇을 하는 곳인지
     this.tourStart = this.cards.length;
     TOUR.forEach((shot, i) => this.cards.push({ type: 'tour', i, key: shot.tour, shot }));
+    // 이기는 법(역할별로 자세히) → 규칙 요약
+    this.cards.push({ type: 'win', shot: { ...TOUR[1], dur: 30 } });
     this.cards.push({ type: 'rules', shot: SHOTS[SHOTS.length - 1] });
     this.i = -1; this.readySent = false; this.done = false;
     document.body.classList.add('cinematic');
@@ -29,7 +31,8 @@ export class StoryIntro {
     document.addEventListener('keydown', this._key);
     $('storyNext').onclick = () => this.next();
     // 건너뛰기: 이야기 중이면 마을 둘러보기로, 둘러보기 중이면 규칙으로
-    $('storySkip').onclick = () => this.go(this.cards[this.i].type === 'tour' ? this.last : this.tourStart);
+    // 건너뛰기: 이야기 중이면 둘러보기로, 둘러보기 중이면 이기는 법으로
+    $('storySkip').onclick = () => this.go(this.cards[this.i].type === 'tour' ? this.last - 1 : this.cards[this.i].type === 'win' ? this.last : this.tourStart);
     $('storyHelp').onclick = () => this.onHelp && this.onHelp();
     this.timer = setInterval(() => this.tickWait(), 250);
     this.go(0);
@@ -59,8 +62,8 @@ export class StoryIntro {
     const card = $('storyCard');
     const c = this.cards[this.i];
     $('storyDots').innerHTML = this.cards.map((_, k) => `<i class="${k === this.i ? 'on' : ''}"></i>`).join('');
-    $('rulesBg').classList.toggle('hidden', c.type !== 'rules');
-    $('storySkip').classList.toggle('hidden', c.type === 'rules');
+    $('rulesBg').classList.toggle('hidden', c.type !== 'rules' && c.type !== 'win');
+    $('storySkip').classList.toggle('hidden', c.type === 'rules' || c.type === 'win');
     $('storySkip').textContent = t(c.type === 'tour' ? 'skipTour' : 'skipStory');
     $('story').classList.toggle('touring', c.type === 'tour');
     $('storyHelp').classList.toggle('hidden', c.type !== 'rules');
@@ -75,6 +78,10 @@ export class StoryIntro {
       const roleKey = 'tour_' + c.key + '_' + this.role;
       const body = t(roleKey) !== roleKey ? t(roleKey) : t('tour_' + c.key);
       card.innerHTML = `<div class="tag">${escapeHtml(t('tourTag'))} · ${c.i + 1} / ${TOUR.length}</div><h2>${escapeHtml(t('tourName_' + c.key))}</h2><p>${escapeHtml(body)}</p>`;
+      $('storyNext').textContent = t('next');
+    } else if (c.type === 'win') {
+      const items = tl('win_' + this.role).map(s => `<li>${escapeHtml(s)}</li>`).join('');
+      card.innerHTML = `<div class="tag role-tag ${this.role}">${escapeHtml(t('youAre'))} ${escapeHtml(t('role_' + this.role))}</div><h2>${escapeHtml(t('win_title_' + this.role))}</h2><ul class="win">${items}</ul>`;
       $('storyNext').textContent = t('next');
     } else if (c.type === 'legend') {
       const [title, body] = tl('story')[c.i];

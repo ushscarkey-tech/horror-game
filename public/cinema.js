@@ -14,7 +14,8 @@ export const ROLE_SHOTS = {
 };
 
 // 마을 둘러보기: 장소마다 카메라가 날아가 머문다. key는 문구(tour_<key>)와 3D 이름표에 쓴다.
-export const TOUR = [
+// 마을 둘러보기는 꼭 알아야 할 네 곳만(물건 후보지, 호식총 터, 숨을 곳, 호랑이 굴)
+const TOUR_ALL = [
   { tour: 'entrance', dur: 6, from: [58, 130, 10], to: [58, 123, 7], lookFrom: [58, 104, 1], lookTo: [58, 102, 1] },
   { tour: 'yard', dur: 6, from: [34, 94, 17], to: [38, 89, 13], lookFrom: [54, 70, 1], lookTo: [54, 71, 1] },
   { tour: 'items', dur: 8, from: [60, 126, 64], to: [60, 114, 60], lookFrom: [58, 62, 0], lookTo: [58, 60, 0], candidates: true },
@@ -25,6 +26,7 @@ export const TOUR = [
   { tour: 'cave', dur: 7, from: [99, 30, 26], to: [96, 24, 20], lookFrom: [92, 12, 1], lookTo: [92, 13, 0.5] },
   { tour: 'forest', dur: 6, from: [66, 32, 13], to: [66, 27, 10], lookFrom: [66, 10, 1], lookTo: [66, 12, 1] },
 ];
+export const TOUR = TOUR_ALL.filter(sh => ['items', 'shrine', 'hide', 'cave'].includes(sh.tour));
 // 둘러보기 중 3D 이름표가 붙는 자리(높이 포함)
 export const TOUR_LABELS = {
   entrance: [58, 112, 4], yard: [50, 69, 9.5], shrine: [80, 78, 4.5], hide: [26, 59, 3.5],

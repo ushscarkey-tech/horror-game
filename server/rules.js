@@ -90,6 +90,8 @@ export class Match {
         action: null,
         ability: null,
         signalReadyAt: 0, pingReadyAt: 0,
+        stamina: 1, tired: false, crouch: false,
+        stones: role === 'human' ? C.STONE_USES : 0, stoneReadyAt: 0,
         phase: { inside: false, last: 0, level: 0 },
         coughAt: 0,
         bot: bot ? { target: null, nextAbility: now() + 4000, searchUntil: 0, wander: null, searched: new Map() } : null,
@@ -177,14 +179,23 @@ export class Match {
     if (this.inIntro) return;
     if (p.role === 'ghost' && this.ghostsAsleep) { p.yaw = +m.yaw || 0; p.pitch = +m.pitch || 0; return; }
     if ((m.tp | 0) !== p.tp) return; // 순간이동 전에 보낸 낡은 위치
-    p.yaw = +m.yaw || 0; p.pitch = +m.pitch || 0; p.run = !!m.run;
+    p.yaw = +m.yaw || 0; p.pitch = +m.pitch || 0; p.run = !!m.run; p.crouch = !!m.cr && p.role === 'human';
     p.z = Math.max(0, Math.min(1.5, +m.z || 0));
     if (p.hidden !== null) return;
     let x = +m.x, y = +m.y;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
     const t = now();
     const dt = Math.max(0.02, (t - p.lastPosAt) / 1000);
-    const vmax = p.role === 'ghost' ? C.SPEED_GHOST : C.SPEED_RUN;
+    // 사람의 달리기 기력: 걷는 속도보다 빠르게 움직이면 줄고, 아니면 찬다. 다 쓰면 걷는 속도까지만 허용
+    if (p.role === 'human') {
+      const sp = dist(x, y, p.x, p.y) / dt;
+      const ddt = Math.min(dt, 0.5);
+      if (sp > C.SPEED_WALK * 1.12) p.stamina = Math.max(0, p.stamina - ddt / C.STAMINA_RUN_S);
+      else p.stamina = Math.min(1, p.stamina + ddt / C.STAMINA_REGEN_S);
+      if (p.stamina <= 0) p.tired = true;
+      if (p.tired && p.stamina >= C.STAMINA_RESUME) p.tired = false;
+    }
+    const vmax = p.role === 'ghost' ? C.SPEED_GHOST : p.tired ? C.SPEED_WALK : C.SPEED_RUN;
     const allowed = vmax * C.SPEED_CHECK_SLACK * dt + 1.0;
     if (dist(x, y, p.x, p.y) > allowed) {
       // 순간이동 막기: 마지막 위치로 되돌림
@@ -480,6 +491,26 @@ export class Match {
     return true;
   }
 
+  // 돌 던지기: 바라보는 쪽으로 던져, 떨어진 곳에서 소리가 난다(창귀를 꾄다)
+  onThrow(id) {
+    const p = this.ps.get(id);
+    const t = now();
+    if (!p || this.over || this.inIntro || p.role !== 'human' || p.jailed || p.away || p.hidden !== null) return;
+    if (p.stones <= 0 || t < p.stoneReadyAt) { this.evTo(p.id, { kind: 'stoneFail', why: p.stones <= 0 ? 'none' : 'cooldown' }); return; }
+    p.stones--; p.stoneReadyAt = t + C.STONE_COOLDOWN_S * 1000;
+    const fx = -Math.sin(p.yaw), fy = -Math.cos(p.yaw);
+    const r = C.STONE_RANGE * (0.85 + this.rnd() * 0.3);
+    const x = Math.max(1, Math.min(M.MAP_SIZE - 1, p.x + fx * r)), y = Math.max(1, Math.min(M.MAP_SIZE - 1, p.y + fy * r));
+    this.sound('stoneThrow', p.x, p.y, 0.6);
+    // 떨어지는 소리는 날아가는 시간 뒤에
+    setTimeout(() => {
+      if (this.over) return;
+      this.sound('stoneLand', x, y, 1);
+      this.lastNoise = { x, y, at: now(), kind: 'stone' };
+    }, 650);
+    this.evTo(p.id, { kind: 'stoneOk', left: p.stones });
+  }
+
   onPing(id, m) {
     const p = this.ps.get(id);
     if (!p || this.over || p.role !== 'human' || p.away) return;
@@ -639,6 +670,7 @@ export class Match {
       if (p.away) e.a = 1;
       if (p.carry.length) e.c = p.carry.slice();
       if (p.z > 0.02) e.z = r2(p.z);
+      if (p.crouch) e.cr = 1;
       if (!concealed || p.id === id) { e.x = r2(p.x); e.y = r2(p.y); }
       players.push(e);
     }
@@ -682,6 +714,8 @@ export class Match {
         }
       } else {
         m.sig = Math.max(0, (me.signalReadyAt - t) / 1000);
+        m.st = Math.round(me.stamina * 100) / 100;
+        m.stones = me.stones; m.stoneCd = Math.max(0, Math.round((me.stoneReadyAt - t) / 100) / 10);
       }
       s.me = m;
     }

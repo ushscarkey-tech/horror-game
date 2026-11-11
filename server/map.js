@@ -223,9 +223,10 @@ export function buildColliders(seed) {
   circles.push({ x: WELL.x, y: WELL.y, r: WELL.r, ghost: true });
   circles.push({ x: CAVE.x, y: CAVE.y, r: CAVE.rock, ghost: true, cave: true });
   for (const b of BUILDINGS) {
-    rects.push({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, ghost: false });
+    // 집은 창귀도 지나갈 수 없다(창귀는 담장만 통과)
+    rects.push({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, ghost: true });
     if (b.maru) {
-      rects.push({ x0: b.maru.x - b.maru.w / 2, y0: b.y + b.h, x1: b.maru.x + b.maru.w / 2, y1: b.y + b.h + BUILDING.maruDepth, ghost: false });
+      rects.push({ x0: b.maru.x - b.maru.w / 2, y0: b.y + b.h, x1: b.maru.x + b.maru.w / 2, y1: b.y + b.h + BUILDING.maruDepth, ghost: true });
     }
   }
   for (const w of WALLS) {
@@ -238,7 +239,7 @@ export function buildColliders(seed) {
   return { circles, rects, segs };
 }
 
-// 원(플레이어)을 충돌체 밖으로 밀어낸다. ghost=true면 건물·담장·돌담은 통과.
+// 원(플레이어)을 충돌체 밖으로 밀어낸다. ghost=true면 담장·돌담만 통과(집, 나무, 바위는 막힌다).
 export function resolveMove(x, y, r, col, ghost) {
   for (let iter = 0; iter < 3; iter++) {
     for (const c of col.circles) {
@@ -251,8 +252,9 @@ export function resolveMove(x, y, r, col, ghost) {
         x = c.x + (dx / d) * min; y = c.y + (dy / d) * min;
       }
     }
-    if (!ghost) {
+    {
       for (const q of col.rects) {
+        if (ghost && !q.ghost) continue;
         const cx = Math.max(q.x0, Math.min(x, q.x1));
         const cy = Math.max(q.y0, Math.min(y, q.y1));
         const dx = x - cx, dy = y - cy;
@@ -269,6 +271,7 @@ export function resolveMove(x, y, r, col, ghost) {
         }
       }
       for (const s of col.segs) {
+        if (ghost && !s.ghost) continue;
         const res = distToSeg(x, y, s.ax, s.ay, s.bx, s.by);
         const min = s.h + r;
         if (res.d < min) {
@@ -289,9 +292,9 @@ export function resolveMove(x, y, r, col, ghost) {
   return [x, y];
 }
 
-// 창귀가 벽 통과 중인지(건물·담장·돌담 안)
+// 창귀가 벽 통과 중인지(담장·돌담 안). 집은 이제 창귀도 못 들어간다
 export function inWallish(x, y, col) {
-  for (const q of col.rects) if (x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) return true;
+  for (const q of col.rects) if (!q.ghost && x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) return true;
   for (const s of col.segs) if (distToSeg(x, y, s.ax, s.ay, s.bx, s.by).d < s.h + 0.05) return true;
   return false;
 }

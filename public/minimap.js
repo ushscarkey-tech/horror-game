@@ -11,7 +11,7 @@ const SEE_DIST = 7;      // 이 거리 안에 들어온 물건은 기억한다
 const CHECK_DIST = 4;    // 후보지 이 거리까지 가 보면 확인한 것으로 친다
 const CANDIDATES = M.TOOLS.flatMap((tl, ti) => tl.spots.map(([x, y]) => ({ ti, x, y })));
 
-// 바탕 지도(움직이지 않는 것)를 한 번 그려 둔다
+// 바탕 지도(움직이지 않는 것)를 한 번 그려 둔다. 어두운 화면에서도 읽히게 밝은 색, 장소 이름 포함
 function drawBase(size) {
   const cv = document.createElement('canvas');
   cv.width = cv.height = size;
@@ -19,27 +19,57 @@ function drawBase(size) {
   const k = size / M.MAP_SIZE;
   const P = (x, y) => [x * k, y * k];
   const line = (pts, w, c) => { g.strokeStyle = c; g.lineWidth = w; g.lineJoin = 'round'; g.lineCap = 'round'; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.stroke(); };
-  g.fillStyle = '#1d1712'; g.fillRect(0, 0, size, size);
-  g.fillStyle = '#101810';
+  g.fillStyle = '#3a3226'; g.fillRect(0, 0, size, size);
+  // 북쪽 숲
+  g.fillStyle = '#26382a';
   g.beginPath(); M.FOREST_POLY.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.fill();
-  g.fillStyle = '#0a0b0a';
+  // 개울 동쪽(못 가는 곳)
+  g.fillStyle = '#161a16';
   g.beginPath(); g.moveTo(...P(M.streamXAt(17), 17)); M.STREAM.points.forEach(([x, y]) => g.lineTo(...P(x, y))); g.lineTo(...P(120, 120)); g.lineTo(...P(120, 17)); g.fill();
-  line(M.STREAM.points, M.STREAM.width * k, '#1c3244');
-  for (const p of M.PATHS) line(p, M.PATH_WIDTH * k, '#3e3326');
-  const Y = M.YARD; g.fillStyle = '#2c241a'; g.fillRect(Y.x0 * k, Y.y0 * k, (Y.x1 - Y.x0) * k, (Y.y1 - Y.y0) * k);
-  for (const w of M.WALLS) line(w.pts, Math.max(1, (w.kind === 'stone' ? 0.9 : 0.6) * k), w.kind === 'stone' ? '#6a6862' : '#8a7a62');
-  for (const b of M.BUILDINGS) { g.fillStyle = '#5c564c'; g.fillRect(b.x * k, b.y * k, b.w * k, b.h * k); }
+  line(M.STREAM.points, M.STREAM.width * k, '#3a6a8e');
+  // 길(밝게)
+  for (const p of M.PATHS) line(p, M.PATH_WIDTH * k, '#8a7656');
+  const Y = M.YARD; g.fillStyle = '#5a4c38'; g.fillRect(Y.x0 * k, Y.y0 * k, (Y.x1 - Y.x0) * k, (Y.y1 - Y.y0) * k);
+  // 담장
+  for (const w of M.WALLS) line(w.pts, Math.max(1.5, (w.kind === 'stone' ? 0.9 : 0.7) * k), w.kind === 'stone' ? '#9a9890' : '#c0a882');
+  // 집
+  for (const b of M.BUILDINGS) {
+    g.fillStyle = '#8c8578'; g.fillRect(b.x * k, b.y * k, b.w * k, b.h * k);
+    g.strokeStyle = '#d8ccb4'; g.lineWidth = Math.max(1, size / 360); g.strokeRect(b.x * k, b.y * k, b.w * k, b.h * k);
+  }
   // 숨을 곳
-  g.fillStyle = 'rgba(70,130,80,.8)';
-  for (const s of M.HIDING_SPOTS) { g.beginPath(); g.arc(s.x * k, s.y * k, Math.max(1.5, 0.9 * k), 0, 7); g.fill(); }
+  g.fillStyle = 'rgba(110,190,120,.9)';
+  for (const s of M.HIDING_SPOTS) { g.beginPath(); g.arc(s.x * k, s.y * k, Math.max(2, 0.9 * k), 0, 7); g.fill(); }
   // 장소
   const dot = (x, y, r, c) => { g.fillStyle = c; g.beginPath(); g.arc(x * k, y * k, r * k, 0, 7); g.fill(); };
-  dot(M.SHRINE.x, M.SHRINE.y, 3.2, '#9a6a3a');
-  dot(M.WELL.x, M.WELL.y, 1.8, '#4a7aa0');
-  dot(M.DANGSAN.x, M.DANGSAN.y, 2.4, '#2f5a3a');
-  dot(M.CAVE.x, M.CAVE.y, 5, '#3a1a16');
-  g.strokeStyle = 'rgba(160,150,130,.6)'; g.setLineDash([3, 3]); g.lineWidth = 1;
+  dot(M.SHRINE.x, M.SHRINE.y, 3.2, '#c08a4a');
+  g.strokeStyle = 'rgba(255,200,120,.7)'; g.lineWidth = Math.max(1, size / 300); g.beginPath(); g.arc(M.SHRINE.x * k, M.SHRINE.y * k, C.RITUAL_RADIUS * k, 0, 7); g.stroke();
+  dot(M.WELL.x, M.WELL.y, 1.8, '#5a9ac8');
+  dot(M.DANGSAN.x, M.DANGSAN.y, 2.6, '#3f7a4a');
+  dot(M.CAVE.x, M.CAVE.y, 5, '#6a2a22');
+  dot(M.CAVE.rescue.x, M.CAVE.rescue.y, M.CAVE.rescue.r, 'rgba(90,170,230,.55)');
+  g.strokeStyle = 'rgba(200,190,170,.7)'; g.setLineDash([3, 3]); g.lineWidth = 1;
   g.beginPath(); g.arc(M.CAVE.x * k, M.CAVE.y * k, M.CAVE.zone * k, 0, 7); g.stroke(); g.setLineDash([]);
+  // 이름(작은 지도에도)
+  const ja = getLang() === 'ja';
+  const fpx = Math.round(size * 0.026);
+  g.font = `700 ${fpx}px "Hiragino Sans","Noto Sans JP","Noto Sans KR",sans-serif`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = Math.max(2, fpx * 0.28); g.strokeStyle = 'rgba(0,0,0,.9)'; g.fillStyle = '#f6eedc';
+  const label = (x, y, text) => { g.strokeText(text, x * k, y * k); g.fillText(text, x * k, y * k); };
+  for (const b of M.BUILDINGS) label(b.x + b.w / 2, b.y + b.h / 2, ja ? b.ja : b.ko);
+  g.fillStyle = '#ffd59a';
+  label(M.SHRINE.x, M.SHRINE.y - 6.5, t('place_shrine'));
+  g.fillStyle = '#f6eedc';
+  label(M.WELL.x, M.WELL.y - 3.6, t('place_well'));
+  label(M.DANGSAN.x, M.DANGSAN.y - 4.6, t('place_dangsan'));
+  g.fillStyle = '#ffb0a0';
+  label(M.CAVE.x - 1, M.CAVE.y + 10.5, t('place_cave'));
+  g.fillStyle = '#f6eedc';
+  label(58, 116.5, t('place_entrance'));
+  // 북쪽 표시
+  g.font = `700 ${fpx}px serif`; g.fillStyle = '#f6eedc';
+  label(6, 5, ja ? '北' : '북');
   return cv;
 }
 
@@ -51,7 +81,7 @@ export class Minimap {
     this.small = document.getElementById('minimap');
     this.big = document.getElementById('bigmapCanvas');
     this.objEl = document.getElementById('objective');
-    this.baseSmall = drawBase(360);
+    this.baseSmall = drawBase(580);
     this.baseBig = drawBase(900);
     this.bigOpen = false;
     this.lastDraw = 0;
@@ -61,7 +91,7 @@ export class Minimap {
     this.marker.renderOrder = 11;
     this.marker.visible = false;
     game.scene.add(this.marker);
-    onLang(() => { this.lastDraw = 0; });
+    onLang(() => { this.baseSmall = drawBase(580); this.baseBig = drawBase(900); this.lastDraw = 0; });
   }
 
   toggleBig(v) {
@@ -163,7 +193,7 @@ export class Minimap {
     if (!s) return;
     const H = me.role === 'human';
     const dot = (x, y, r, c, stroke) => { ctx.beginPath(); ctx.arc(x * k, y * k, r, 0, 7); ctx.fillStyle = c; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); } };
-    const fs = big ? 1.6 : 1;
+    const fs = big ? 1.6 : 1.5;
     // 등불
     s.lamps.forEach((v, i) => dot(M.LAMPS[i][0], M.LAMPS[i][1], 2.5 * fs, v ? '#ffb050' : '#4a4030'));
     // 물건 후보지(사람만, 아직 안 가 본 곳)
@@ -222,12 +252,6 @@ export class Minimap {
       ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.fillStyle = '#f2ead6';
       const ja = getLang() === 'ja';
       const label = (x, y, text) => { ctx.strokeText(text, x * k, y * k); ctx.fillText(text, x * k, y * k); };
-      for (const b of M.BUILDINGS) label(b.x + b.w / 2, b.y + b.h / 2, ja ? b.ja : b.ko);
-      label(M.SHRINE.x, M.SHRINE.y - 6, t('place_shrine'));
-      label(M.WELL.x, M.WELL.y - 3.5, t('place_well'));
-      label(M.CAVE.x, M.CAVE.y + 9.5, t('place_cave'));
-      label(M.DANGSAN.x, M.DANGSAN.y - 4.5, t('place_dangsan'));
-      label(58, 110, t('place_entrance'));
       label(66, 4, t('place_ghostStart'));
       // 범례
       const items = [['#ffcd82', 'legend_cand', 'ring'], ['#ffaa46', 'legend_seen'], ['#4a8a54', 'legend_hide'], ['#ffb050', 'legend_lamp'], ['#f0c27a', 'legend_mate']];

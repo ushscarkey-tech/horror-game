@@ -43,6 +43,8 @@ export class TouchControls {
     right += btn('Space', '⤒', t('t_jump'));
     if (H) {
       right += btn('Run', '»', t('t_run'), 'toggle');
+      right += btn('KeyC', '▁', t('t_crouch'), 'toggle crouch');
+      right += btn('KeyT', '●', t('t_stone'));
       right += btn('Ping', '◎', t('t_ping'));
       right += btn('KeyR', '🔔', t('t_signal'), 'jail');
       right += btn('Tab', '👁', t('t_spect'), 'jail');
@@ -94,6 +96,7 @@ export class TouchControls {
     const jailed = H && g.me.jailed;
     this.root.classList.toggle('hidden', !!(g.introActive || g.over || g.death));
     this.root.classList.toggle('jailed', jailed);
+    const cb = this.root.querySelector('[data-k="KeyC"]'); if (cb) cb.classList.toggle('lit', !!g.me.crouch);
     const e = this.root.querySelector('[data-k="KeyE"]');
     if (e) {
       e.classList.toggle('ready', !!g.focus || g.me.hidden !== null);

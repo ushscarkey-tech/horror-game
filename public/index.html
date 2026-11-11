@@ -161,6 +161,16 @@
   #ghostHud .k { display: inline-block; min-width: 20px; border: 1px solid var(--paper-faint); text-align: center; margin-right: 8px; font-size: 12px; }
   #ghostHud .off { color: var(--paper-faint); }
   #ghostHud .left { font-family: var(--serif); font-size: 18px; margin-bottom: 8px; color: var(--ghost); }
+  /* 달리기 기력, 웅크림, 돌 */
+  #moveHud { position: absolute; bottom: 88px; left: 50%; transform: translateX(-50%); width: 240px; text-align: center; pointer-events: none; transition: opacity .4s; }
+  #moveHud .stam { height: 6px; border-radius: 3px; background: rgba(230,223,207,.12); box-shadow: inset 0 0 0 1px rgba(0,0,0,.7); overflow: hidden; }
+  #moveHud .stam i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #6a5a3a, #e8c27a); transition: width .1s linear; }
+  #moveHud.tired .stam i { background: linear-gradient(90deg, #5a0e0a, #b0281c); }
+  #moveHud.full .stam { opacity: 0; transition: opacity .8s; }
+  #moveHud .tags { margin-top: 5px; font-size: 12px; color: var(--paper-dim); text-shadow: 0 1px 3px #000; display: flex; justify-content: center; gap: 14px; }
+  #moveHud #crouchTag:empty, #moveHud #stoneTag:empty { display: none; }
+  #moveHud #crouchTag { color: #9fd0a0; }
+  body.touch #moveHud { bottom: auto; top: calc(58px + env(safe-area-inset-top)); width: 180px; }
   #humanHud { position: absolute; bottom: 22px; left: 22px; font-size: 12px; color: var(--paper-faint); line-height: 1.7; }
   #helpTip { position: absolute; bottom: 22px; right: 22px; font-size: 12px; color: var(--paper-faint); }
   #jailHud { position: absolute; bottom: 92px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 14px; line-height: 1.8; }
@@ -171,7 +181,7 @@
   #slitTop { top: 0; } #slitBot { bottom: 0; }
   body.hiding #slitTop, body.hiding #slitBot { height: 44vh; }
   #vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.7) 100%); }
-  body.role-ghost #vignette { background: radial-gradient(ellipse at center, transparent 40%, rgba(30,0,0,.55) 80%, rgba(10,0,0,.9) 100%); }
+  body.role-ghost #vignette { background: radial-gradient(ellipse at center, transparent 50%, rgba(30,0,0,.3) 82%, rgba(10,0,0,.6) 100%); }
   /* 창귀가 가까울 때 */
   #fear { position: absolute; inset: 0; opacity: 0; transition: opacity .3s;
     background: radial-gradient(ellipse at center, transparent 22%, rgba(25,0,0,.55) 58%, rgba(0,0,0,.96) 100%); }
@@ -206,6 +216,9 @@
   .card p { font-family: var(--serif); font-size: 19px; line-height: 2.05; margin: 0; text-shadow: 0 1px 10px #000, 0 0 30px rgba(0,0,0,.9); }
   .card ol { text-align: left; font-size: 16px; line-height: 1.85; margin: 0 auto; padding-left: 1.4em; max-width: 660px; text-shadow: 0 1px 8px #000; }
   .card ol li { margin-bottom: 4px; }
+  .card ul.win { list-style: none; text-align: left; font-size: 15px; line-height: 1.7; margin: 0 auto; padding: 0; max-width: 700px; text-shadow: 0 1px 8px #000; max-height: 52vh; overflow-y: auto; }
+  .card ul.win li { margin-bottom: 9px; padding-left: 0; }
+  @media (max-height: 520px) { .card ul.win { font-size: 13px; line-height: 1.5; max-height: 46vh; } .card h2 { font-size: 34px; } }
   .role-tag.ghost { color: #c9d2e2; } .role-tag.human { color: var(--amber); }
   /* 역할 공개 */
   #story.role-reveal .card { bottom: 24vh; }
@@ -269,8 +282,8 @@
 
   /* ---------- 미니맵, 지금 할 일, 큰 지도 ---------- */
   body.in-game #langBtn { display: none; }
-  #mapBox { position: absolute; top: 14px; right: 14px; width: 200px; }
-  #minimap { width: 200px; height: 200px; display: block; border: 1px solid #4a3a30; box-shadow: 0 0 20px rgba(0,0,0,.7); opacity: .92; }
+  #mapBox { position: absolute; top: 14px; right: 14px; width: 290px; }
+  #minimap { width: 290px; height: 290px; display: block; border: 1px solid #6a5a48; box-shadow: 0 0 20px rgba(0,0,0,.7); opacity: .95; }
   #mapBox .mk { position: absolute; top: 4px; right: 6px; font-size: 10px; color: rgba(230,223,207,.6); text-shadow: 0 1px 3px #000; }
   #objBox { margin-top: 8px; background: rgba(6,5,5,.72); border-left: 3px solid var(--amber); padding: 7px 10px; }
   #objBox .lbl { font-size: 10px; letter-spacing: .3em; color: var(--amber); }
@@ -333,7 +346,7 @@
   .tbtn.small b { font-size: 14px; } .tbtn.small i { margin: 0; font-size: 11px; }
   #touchUI .tbtn.jail { display: none; }
   #touchUI.jailed .tbtn.jail { display: flex; }
-  #touchUI.jailed [data-k="KeyE"], #touchUI.jailed [data-k="Space"], #touchUI.jailed [data-k="Run"], #touchUI.jailed [data-k="Ping"] { display: none; }
+  #touchUI.jailed [data-k="KeyE"], #touchUI.jailed [data-k="Space"], #touchUI.jailed [data-k="Run"], #touchUI.jailed [data-k="Ping"], #touchUI.jailed [data-k="KeyC"], #touchUI.jailed [data-k="KeyT"] { display: none; }
   body.touch #crosshair { width: 6px; height: 6px; margin: -3px; }
   body.touch #helpTip, body.touch #humanHud, body.touch #topLeft { display: none; }
   body.touch #roleBadge { top: 12px; }
@@ -360,8 +373,8 @@
     .omen { margin: -12px 0 16px; font-size: 12px; }
     .code-big span { font-size: 40px; }
     .settings { gap: 8px 12px; margin: 14px 0; }
-    #mapBox { width: 130px; top: 8px; right: 8px; }
-    #minimap { width: 130px; height: 130px; }
+    #mapBox { width: 170px; top: 8px; right: 8px; }
+    #minimap { width: 170px; height: 170px; }
     #objBox { padding: 5px 8px; }
     #objective { font-size: 11.5px; line-height: 1.45; }
     #hintBox { top: auto; bottom: 150px; left: 12px; max-width: 46vw; font-size: 12px; padding: 9px 11px; }
@@ -540,11 +553,15 @@
     <div id="prompt"></div>
     <div id="progress" class="hidden"><div></div></div>
     <div id="toolsBar"></div>
+    <div id="moveHud" class="hidden">
+      <div class="stam"><i></i></div>
+      <div class="tags"><span id="crouchTag"></span><span id="stoneTag"></span></div>
+    </div>
     <div id="ghostHud" class="hidden"></div>
     <div id="humanHud" class="hidden"></div>
     <div id="helpTip" data-i18n="helpShort"></div>
     <div id="mapBox" class="hidden">
-      <canvas id="minimap" width="360" height="360"></canvas>
+      <canvas id="minimap" width="580" height="580"></canvas>
       <div class="mk" data-i18n="mapKey"></div>
       <div id="objBox"><div class="lbl" data-i18n="objLabel"></div><div id="objective"></div></div>
     </div>

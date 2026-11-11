@@ -552,6 +552,40 @@ export class AudioEngine {
     s2.connect(hp).connect(g2).connect(out);
     s2.start(t, Math.random() * 1.5, 0.1);
   }
+  // 돌 던지기: 휙 하는 바람 소리
+  s_stoneThrow(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(2600, t + 0.25); f.Q.value = 1.5;
+    const g = ctx.createGain(); this.env(g, t, 0.05, 0.5, 0.25);
+    s.connect(f).connect(g).connect(this.out(pos, gain));
+    s.start(t, Math.random(), 0.4);
+  }
+  // 돌이 떨어지는 소리: 딱 + 데구루루. 멀리서도 들린다(창귀를 꾀는 소리)
+  s_stoneLand(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const out = this.out(pos, gain, true);
+    for (let k = 0; k < 4; k++) {
+      const tt = t + [0, 0.16, 0.27, 0.34][k];
+      const s = this.noiseSrc();
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1600 + k * 300; f.Q.value = 3;
+      const g = ctx.createGain(); this.env(g, tt, 0.002, [1.0, 0.55, 0.35, 0.2][k], 0.07);
+      s.connect(f).connect(g).connect(out); s.start(tt, Math.random(), 0.1);
+    }
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(180, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.12);
+    const og = ctx.createGain(); this.env(og, t, 0.003, 0.6, 0.12);
+    o.connect(og).connect(out); o.start(t); o.stop(t + 0.2);
+  }
+  // 기력이 바닥났을 때 거친 숨 두 번
+  s_pant(_p, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    for (let k = 0; k < 2; k++) {
+      const s = this.noiseSrc();
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = k ? 900 : 1400; f.Q.value = 0.8;
+      const g = ctx.createGain(); this.env(g, t + k * 0.42, 0.08, 0.35, 0.3);
+      s.connect(f).connect(g).connect(this.out(null, gain)); s.start(t + k * 0.42, Math.random(), 0.45);
+    }
+  }
   // 벽 통과: 낮은 마찰음 "스윽"
   s_phase(pos, level = 1) {
     const ctx = this.ctx, t = ctx.currentTime;

@@ -90,8 +90,8 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   S.add(W.hemi);
   // 주변광 묶음: play(사람), ghost(창귀 시야), cinema(이야기 장면, 타이틀)
   const AMB = {
-    play: [0x5a6a92, 0x4a3a28],
-    ghost: [0x6a7ca8, 0x3a3a42],
+    play: [0xa0aed0, 0x6e5e48],
+    ghost: [0x9eb0d4, 0x5a5a62],
     cinema: [0x9aabd6, 0x6a5440],
   };
   // 달빛(설명 장면에서만 켠다): 마을 전체가 푸르스름하게 보이도록 위에서 비추는 빛
@@ -100,7 +100,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   W.moon.target.position.set(60, 0, 70);
   S.add(W.moon, W.moon.target);
   // amount: 0(게임 중) ~ 1(설명 장면). 게임 중에도 길과 지붕이 보일 만큼 옅은 달빛을 남긴다
-  W.playMoon = 1.7;
+  W.playMoon = 2.4;
   W.setCinemaLight = (amount, base = W.playMoon) => { W.moon.intensity = base + (2.2 - base) * amount; };
   W.setAmbient = (mode, intensity) => {
     const [a, b] = AMB[mode] || AMB.play;
