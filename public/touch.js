@@ -74,12 +74,12 @@ export class TouchControls {
       if (k === 'Ping') { document.getElementById('pingWheel').classList.toggle('hidden'); return; }
       if (k.startsWith('Digit')) document.getElementById('pingWheel').classList.add('hidden');
       g.keyDown(k);
-      if (k !== 'KeyE') g.keyUp(k);
+      if (k !== 'KeyE' && k !== 'KeyT') g.keyUp(k); // E, T(돌 조준)는 누르고 있는 동안 유지
     };
     const up = (e) => {
       e.preventDefault(); e.stopPropagation();
       b.classList.remove('on');
-      if (k === 'KeyE') this.game.keyUp('KeyE');
+      if (k === 'KeyE' || k === 'KeyT') this.game.keyUp(k);
     };
     b.addEventListener('touchstart', down, { passive: false });
     b.addEventListener('touchend', up, { passive: false });

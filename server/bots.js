@@ -1,6 +1,7 @@
 // 빈 창귀 자리를 채우는 봇.
 // - 보이는 사람(22m 안, 웅크린 사람은 9m 안, 숨지 않고 갇히지 않은)을 쫓는다.
 // - 달리는 발소리(26m)나 떨어진 돌 소리(40m)가 들리면 그쪽으로 가 본다.
+// - 돌에 맞으면 잠깐 멈췄다가 한동안 느려진다.
 // - 아무도 없으면 숨을 곳을 돌아다니며 가끔 수색한다. 5초마다 능력이나 사보타지를 아무거나 쓴다.
 // - 집, 나무, 바위는 못 지나가므로 1m 격자 길찾기(A*)로 돌아간다. 담장은 통과한다.
 
@@ -89,6 +90,8 @@ export function updateBot(match, p, dt) {
 
   // 수색 중이면 멈춰 있는다(match.tick이 진행을 처리)
   if (p.action && p.action.kind === 'search') return;
+  // 돌에 맞아 휘청이는 동안은 멈춘다
+  if (t < p.stunUntil) return;
 
   // ---- 무엇을 쫓을지: 보이는 사람 > 들린 소리 > 돌아다니기
   const targets = match.humans().filter(h => !h.jailed && h.hidden === null && !h.away);
@@ -141,7 +144,7 @@ export function updateBot(match, p, dt) {
   const dx = wp[0] - p.x, dy = wp[1] - p.y;
   const d = Math.hypot(dx, dy);
   if (d > 0.05) {
-    const step = Math.min(d, C.SPEED_GHOST * 0.97 * dt);
+    const step = Math.min(d, C.SPEED_GHOST * 0.97 * (t < p.slowUntil ? C.STONE_SLOW_MUL : 1) * dt);
     const [rx, ry] = M.resolveMove(p.x + (dx / d) * step, p.y + (dy / d) * step, C.PLAYER_RADIUS, match.col, true);
     p.x = rx; p.y = ry;
     p.yaw = Math.atan2(-dx, -dy); // three.js 기준: yaw 0이면 -Z(북)를 본다

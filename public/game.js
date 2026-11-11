@@ -72,6 +72,7 @@ export class Game {
     this.elapsedAtStart = s.elapsed || 0;
     this.ghostDelay = s.ghostDelay || C.GHOST_DELAY_S;
     setVar('delay', this.ghostDelay);
+    setVar('need', C.ritualNeed((s.players || []).filter(p => p.role === 'human').length));
     this.introLeft = s.intro || 0;
     this.introActive = this.introLeft > 0.5;
     this.shot = 0; this.shotStart = performance.now();
@@ -151,6 +152,7 @@ export class Game {
     this.scene.add(this.phantom);
 
     this.remotes = new Map();
+    this.buildStoneFx();
   }
 
   // ============================================================ 원격 플레이어
@@ -253,7 +255,7 @@ export class Game {
       if (code === 'KeyH') { this.onHelp && this.onHelp(); return; }
       if (code === 'Space') { this.me.crouch = false; this.jump(); return; }
       if (code === 'KeyC' && H && !this.me.jailed) { this.me.crouch = !this.me.crouch; this.hints.trigger('crouch'); return; }
-      if (code === 'KeyT' && H && !this.me.jailed) { this.throwStone(); return; }
+      if (code === 'KeyT' && H && !this.me.jailed) { if (!this.keyTHeld) this.startAim(); this.keyTHeld = true; return; }
       if (code === 'KeyM') { this.minimap.toggleBig(); return; }
       if (code === 'KeyE') this.pressE();
       else if (code === 'KeyQ' && !H) this.useAbility(this.me.ability);
@@ -267,15 +269,172 @@ export class Game {
   keyUp(code) {
     this.keys.delete(code);
     if (code === 'KeyE') this.releaseHold();
+    if (code === 'KeyT') { this.keyTHeld = false; this.releaseAim(); }
   }
 
-  // 돌 던지기: 바라보는 쪽 14m 앞에 떨어져 소리가 난다(창귀를 꾄다)
-  throwStone() {
+  // 돌 던지기: T를 누르고 있으면 예상 궤도(포물선)가 보이고, 떼면 그 궤도 그대로 던진다.
+  // 궤도는 서버와 같은 함수(M.stoneArc)로 계산하므로 보이는 대로 날아간다. 창귀에 맞으면 휘청이고 느려진다.
+  canThrow(quiet) {
     const me = this.me;
-    if (this.introActive || me.hidden !== null || me.jailed) return;
-    if ((me.stones ?? 0) <= 0) { ui.toast(t('stoneNone'), { dur: 1.5 }); return; }
-    if ((me.stoneCd || 0) > 0) { ui.toast(t('cooldown'), { dur: 1.2 }); return; }
-    this.net.send({ t: 'throw' });
+    if (this.introActive || this.over || this.death || me.hidden !== null || me.jailed || me.role !== 'human') return false;
+    if ((me.stones ?? 0) <= 0) { if (!quiet) ui.toast(t('stoneNone'), { dur: 1.5 }); return false; }
+    if ((me.stoneCd || 0) > 0) { if (!quiet) ui.toast(t('cooldown'), { dur: 1.2 }); return false; }
+    return true;
+  }
+  startAim() {
+    if (!this.canThrow()) return;
+    this.aiming = true;
+    this.hints.trigger('stoneAim');
+  }
+  releaseAim() {
+    if (!this.aiming) return;
+    this.aiming = false;
+    this.aimFx.visible = false;
+    if (!this.canThrow()) return;
+    const L = this.launchNow();
+    this.net.send({ t: 'throw', x: +this.me.x.toFixed(3), y: +this.me.y.toFixed(3), yaw: this.me.yaw, pitch: this.me.pitch, eye: L.eye });
+    this.me.stoneCd = C.STONE_COOLDOWN_S; // 서버 답을 기다리는 동안 다시 못 던지게
+  }
+  // 지금 던지면 어떻게 날아갈지(서버와 같은 눈높이 계산)
+  launchNow() {
+    const me = this.me;
+    const eye = +((me.crouch ? C.EYE_HEIGHT_CROUCH : C.EYE_HEIGHT) + (me.z || 0)).toFixed(3);
+    const L = M.stoneLaunch(me.x, me.y, eye, me.yaw, me.pitch);
+    L.eye = eye;
+    return L;
+  }
+  buildStoneFx() {
+    const N = 140;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(N * 3), 3));
+    g.setDrawRange(0, 0);
+    const dots = new THREE.Points(g, new THREE.PointsMaterial({ map: A.glowTexture(), color: 0xf4e6c4, size: 0.16, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending }));
+    dots.frustumCulled = false; dots.renderOrder = 20;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.6, 32), new THREE.MeshBasicMaterial({ color: 0xf4e6c4, transparent: true, opacity: 0.85, depthWrite: false, depthTest: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.renderOrder = 21;
+    const fx = new THREE.Group();
+    fx.add(dots, ring);
+    fx.visible = false;
+    this.scene.add(fx);
+    this.aimFx = fx; this.aimDots = dots; this.aimRing = ring;
+    this.stoneGeo = new THREE.DodecahedronGeometry(0.11, 0);
+    this.stoneMat = new THREE.MeshLambertMaterial({ color: 0xc8c2b6, emissive: 0x4a463e });
+    this.flying = [];
+  }
+  // 창귀 몸에 닿는지(보이는 창귀만, 예상 표시용)
+  arcHitsGhost(pts) {
+    for (let i = 1; i < pts.length; i++) {
+      const [x, y, h] = pts[i];
+      for (const r of this.remotes.values()) {
+        if (r.role !== 'ghost' || !r.known || !r.obj.visible || r.vis < 0.05) continue;
+        if (Math.hypot(x - r.x, y - r.y) <= M.STONE.ghostR && h <= M.STONE.ghostH + (r.z || 0)) return i;
+      }
+    }
+    return -1;
+  }
+  updateAim() {
+    if (this.aiming && !this.canThrow(true)) { this.aiming = false; }
+    if (!this.aiming) { this.aimFx.visible = false; return; }
+    const arc = M.stoneArc(this.launchNow(), this.col);
+    const hitI = this.arcHitsGhost(arc.pts);
+    const pts = hitI >= 0 ? arc.pts.slice(0, hitI + 1) : arc.pts;
+    const pos = this.aimDots.geometry.attributes.position;
+    let n = 0;
+    // 0.5m 간격으로 점을 찍고, 눈앞 2m는 비운다(가까운 점이 화면을 가리지 않게)
+    let acc = 0;
+    for (let i = 1; i < pts.length && n < pos.count; i++) {
+      acc += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]);
+      if (Math.hypot(pts[i][0] - this.me.x, pts[i][1] - this.me.y) < 2.2) continue;
+      if (acc < 0.5) continue;
+      acc = 0;
+      pos.setXYZ(n++, pts[i][0], pts[i][2], pts[i][1]);
+    }
+    pos.needsUpdate = true;
+    this.aimDots.geometry.setDrawRange(0, n);
+    const last = pts[pts.length - 1];
+    const hit = hitI >= 0;
+    this.aimRing.position.set(last[0], hit ? last[2] : 0.06, last[1]);
+    this.aimRing.rotation.x = hit ? 0 : -Math.PI / 2;
+    if (hit) this.aimRing.lookAt(this.camera.position);
+    const col = hit ? 0xff5040 : arc.end.wall ? 0xc8b890 : 0xf4e6c4;
+    this.aimRing.material.color.setHex(col);
+    this.aimDots.material.color.setHex(hit ? 0xffa090 : 0xf4e6c4);
+    this.aimFx.visible = true;
+  }
+  // 날아가는 돌(모든 사람에게 보인다)
+  spawnStone(m) {
+    const arc = M.stoneArc(m.L, this.col);
+    const mesh = new THREE.Mesh(this.stoneGeo, this.stoneMat);
+    const tg = new THREE.BufferGeometry();
+    tg.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12 * 3), 3));
+    const trail = new THREE.Points(tg, new THREE.PointsMaterial({ map: A.glowTexture(), color: 0xe4ecff, size: 0.32, transparent: true, opacity: 0.75, depthWrite: false, blending: THREE.AdditiveBlending }));
+    trail.frustumCulled = false;
+    mesh.position.set(m.L.x, m.L.h, m.L.y);
+    this.scene.add(mesh, trail);
+    this.flying.push({ sid: m.sid, arc, start: performance.now(), mesh, trail, hist: [], done: false, rest: 0 });
+  }
+  stoneHit(m) {
+    const f = this.flying.find(q => q.sid === m.sid);
+    if (f) { f.done = true; f.rest = performance.now() + 400; f.mesh.visible = false; }
+    this.puff(m.x, m.h, m.y, 0xe8e0cc, 18, 2.2);
+    const r = this.remotes.get(m.gid);
+    if (r) r.hitAt = performance.now();
+    if (m.gid === this.me.id) {
+      const now = performance.now();
+      this.me.stunUntil = now + C.STONE_STUN_S * 1000; this.me.slowUntil = now + (C.STONE_STUN_S + C.STONE_SLOW_S) * 1000;
+      this.hitShakeAt = now;
+      ui.toast(t('stoneHitMe', { n: C.STONE_SLOW_S }), { dur: 3 });
+      if (this.me.action) this.me.action = null;
+    } else if (m.by === this.me.id) ui.toast(t('stoneHitGhost'), { dur: 3 });
+    else if (this.me.role === 'human') ui.toast(t('stoneHitOther', { name: (this.roster.get(m.by) || {}).name || '?' }), { dur: 2.5 });
+  }
+  // 흙먼지/부서지는 돌가루
+  puff(x, h, y, color, n, spread) {
+    const g = new THREE.BufferGeometry();
+    const p = new Float32Array(n * 3), v = [];
+    for (let i = 0; i < n; i++) { p[i * 3] = x; p[i * 3 + 1] = h; p[i * 3 + 2] = y; const a = Math.random() * TAU; const sp = spread * (0.4 + Math.random() * 0.6); v.push([Math.cos(a) * sp, 1 + Math.random() * 2, Math.sin(a) * sp]); }
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    const pts = new THREE.Points(g, new THREE.PointsMaterial({ map: A.glowTexture(), color, size: 0.3, transparent: true, opacity: 0.8, depthWrite: false }));
+    pts.frustumCulled = false;
+    this.scene.add(pts);
+    (this.puffs || (this.puffs = [])).push({ pts, v, start: performance.now() });
+  }
+  updateStones(now, dt) {
+    for (let k = this.flying.length - 1; k >= 0; k--) {
+      const f = this.flying[k];
+      const el = (now - f.start) / 1000;
+      const pts = f.arc.pts;
+      if (!f.done) {
+        let i = 1;
+        while (i < pts.length - 1 && pts[i][3] < el) i++;
+        const a = pts[i - 1], b = pts[i];
+        const kk = clamp((el - a[3]) / Math.max(1e-4, b[3] - a[3]), 0, 1);
+        const x = lerp(a[0], b[0], kk), h = lerp(a[2], b[2], kk), y = lerp(a[1], b[1], kk);
+        f.mesh.position.set(x, h + 0.05, y);
+        f.mesh.rotation.x += dt * 9; f.mesh.rotation.z += dt * 6;
+        f.hist.push(x, h + 0.05, y); if (f.hist.length > 36) f.hist.splice(0, 3);
+        if (el >= f.arc.end.t) {
+          f.done = true; f.rest = now + 8000;
+          f.mesh.position.set(f.arc.end.x, 0.08, f.arc.end.y);
+          this.puff(f.arc.end.x, 0.1, f.arc.end.y, 0x8a7a60, 10, 1.2);
+        }
+      } else if (f.hist.length) f.hist.splice(0, 3);
+      const tp = f.trail.geometry.attributes.position;
+      for (let j = 0; j < 12; j++) { const o = Math.max(0, f.hist.length - 3 * (j + 1)); if (f.hist.length) tp.setXYZ(j, f.hist[o], f.hist[o + 1], f.hist[o + 2]); else tp.setXYZ(j, 0, -50, 0); }
+      tp.needsUpdate = true;
+      if (f.done && now > f.rest) {
+        this.scene.remove(f.mesh, f.trail); f.trail.geometry.dispose(); f.trail.material.dispose();
+        this.flying.splice(k, 1);
+      }
+    }
+    if (this.puffs) for (let k = this.puffs.length - 1; k >= 0; k--) {
+      const q = this.puffs[k], age = (now - q.start) / 1000;
+      const pa = q.pts.geometry.attributes.position;
+      for (let i = 0; i < q.v.length; i++) { const v = q.v[i]; v[1] -= 6 * dt; pa.setXYZ(i, pa.getX(i) + v[0] * dt, Math.max(0.02, pa.getY(i) + v[1] * dt), pa.getZ(i) + v[2] * dt); }
+      pa.needsUpdate = true;
+      q.pts.material.opacity = Math.max(0, 0.8 * (1 - age / 0.9));
+      if (age > 0.9) { this.scene.remove(q.pts); q.pts.geometry.dispose(); q.pts.material.dispose(); this.puffs.splice(k, 1); }
+    }
   }
 
   // 점프: 땅에 있을 때만. 숨어 있거나 이야기 중에는 안 됨. 깨어나기 전 창귀도 안 됨
@@ -345,6 +504,7 @@ export class Game {
     if (this.offset === null || sample > this.offset) this.offset = sample;
     else this.offset = this.offset * 0.995 + sample * 0.005;
     this.snap = s;
+    if (s.need) setVar('need', s.need);
     this.tools = s.tools;
     for (const e of s.players) {
       if (e.id === this.me.id) {
@@ -360,12 +520,14 @@ export class Game {
       r.known = true;
       r.buf.push({ t: s.st, x: e.x, y: e.y, yaw: e.yaw, pi: e.pi, run: e.run, z: e.z || 0 });
       r.crouch = !!e.cr;
+      r.hit = e.hit | 0;
       if (r.buf.length > 30) r.buf.shift();
     }
     const me = s.me || {};
     if (me.stones !== undefined) { this.me.stones = me.stones; this.me.stoneCd = me.stoneCd; }
-    // 서버 기력이 많이 다르면 맞춘다(평소에는 화면이 스스로 계산)
-    if (me.st !== undefined && Math.abs(me.st - this.me.stamina) > 0.25) this.me.stamina = me.st;
+    if (me.slow !== undefined) { const n = performance.now(); this.me.slowUntil = n + me.slow * 1000; this.me.stunUntil = n + (me.stun || 0) * 1000; }
+    // 서버 기력이 화면보다 한참 적을 때만 맞춘다(서버는 1초씩 묶어 계산하므로 조금 늦다. 위로 튀는 일은 없게)
+    if (me.st !== undefined && me.st < this.me.stamina - 0.3) { this.me.stamina = me.st; if (me.st <= 0.01) this.me.tired = true; }
     const wasHidden = this.me.hidden;
     this.me.hidden = me.hid !== undefined ? me.hid : null;
     if (wasHidden !== null && this.me.hidden === null) document.body.classList.remove('hiding');
@@ -475,7 +637,7 @@ export class Game {
         break;
       case 'signal':
         if (m.by !== this.me.id) ui.toast(t('signal'), { dur: C.SIGNAL_SHOW_S });
-        { const cv = M.CAVES[m.cave | 0] || M.CAVE; this.addMarker(cv.rescue.x, cv.rescue.y, '🔔', '#e9e2d0', C.SIGNAL_SHOW_S, 2.4, true); }
+        { const cv = M.CAVES[m.cave | 0] || M.CAVE; this.addMarker(cv.exit.x, cv.exit.y - 1.5, '🔔', '#e9e2d0', C.SIGNAL_SHOW_S, 2.4, true); }
         break;
       case 'ping': {
         const label = PING_ICON[m.ping] + ' ' + t('ping_' + m.ping);
@@ -501,6 +663,12 @@ export class Game {
         break;
       case 'stoneFail':
         ui.toast(t(m.why === 'none' ? 'stoneNone' : 'cooldown'), { dur: 1.5 });
+        break;
+      case 'stone':
+        this.spawnStone(m);
+        break;
+      case 'stoneHit':
+        this.stoneHit(m);
         break;
       case 'abilityUsed':
         this.audio.playSound('ui', null, 0.5);
@@ -750,7 +918,9 @@ export class Game {
     if (!this.over) this.updateLocal(dt, now);
     this.updateRemotes(now, dt);
     this.updateWorldFx(now, dt);
+    this.updateStones(now, dt);
     this.updateCamera(now);
+    this.updateAim();
     this.updateHud(now);
     this.minimap.update(now);
     this.view.render();
@@ -810,8 +980,12 @@ export class Game {
     if (me.jailed || !H) me.crouch = false;
     let speed = H ? (run ? C.SPEED_RUN : me.crouch ? C.SPEED_CROUCH : C.SPEED_WALK) : C.SPEED_GHOST;
     if (H && this.snap && this.snap.sab.plague && !me.jailed) speed *= C.PLAGUE_SPEED_MUL;
+    // 돌에 맞은 창귀: 잠깐 멈칫, 그 뒤 한동안 느리게
+    if (!H && now < (me.stunUntil || 0)) speed = 0;
+    else if (!H && now < (me.slowUntil || 0)) speed *= C.STONE_SLOW_MUL;
     const len = Math.hypot(mx, mz);
     const moving = len > 0;
+    this.lastMoved = 0;
     if (moving) {
       // 조이스틱을 조금만 밀면 천천히(키보드는 항상 1)
       speed *= Math.max(0.35, Math.min(1, len));
@@ -829,6 +1003,7 @@ export class Game {
         else [nx, ny] = M.resolveMove(nx, ny, C.PLAYER_RADIUS, this.col, !H);
       }
       const moved = Math.hypot(nx - me.x, ny - me.y);
+      this.lastMoved = moved;
       me.x = nx; me.y = ny;
       me.bob += moved * (run ? 1.4 : 1.8);
       this.stepAcc += moved;
@@ -838,7 +1013,8 @@ export class Game {
         if (!(H && me.crouch)) this.audio.playSound(H ? 'step' : 'ghostStep', { x: me.x, y: 0.1, z: me.y }, H ? (run ? 0.35 : 0.18) : 0.15);
       }
     }
-    me.run = run && moving;
+    // 실제로 움직였을 때만 달린 것으로 친다(벽에 막혀 제자리면 기력이 줄지 않는다)
+    me.run = run && moving && this.lastMoved > speed * dt * 0.5;
     // 기력: 달리면 6초에 바닥, 쉬면 9초에 가득
     if (H) {
       if (me.run) me.stamina = Math.max(0, me.stamina - dt / C.STAMINA_RUN_S);
@@ -868,7 +1044,7 @@ export class Game {
     const anyJailed = s.players.some(p => p.r === 0 && p.j && !p.a);
     const carrying = s.tools.some(tl => tl.s === 1 && tl.by === me.id);
     const dShrine = d(M.SHRINE.x, M.SHRINE.y);
-    // 굴 입구: 그 굴에 갇힌 사람이 있을 때만 구출
+    // 굴 둘레 어디서든: 그 굴에 갇힌 사람이 있을 때만 구출
     const rescueCave = anyJailed && M.CAVES.find(c => d(c.rescue.x, c.rescue.y) <= c.rescue.r && s.players.some(p => p.r === 0 && p.j && !p.a && p.x !== undefined && M.nearestCave(p.x, p.y) === c));
     if (rescueCave) f = { kind: 'rescue', id: rescueCave.id };
     else if (s.ritual >= 0 && dShrine <= C.RITUAL_RADIUS) f = { kind: 'ritual', id: 0 };
@@ -968,7 +1144,12 @@ export class Game {
         r.label.material.opacity = 0.6;
         if (this.death && this.death.by === r.id && this.deathLeft > 900) r.obj.visible = false;
         if (this.spectateId === r.id) r.obj.visible = false; // 갇힌 사람이 이 창귀 시점을 보는 중
-        if (r.obj.visible) A.animateGhost(r.obj, now / 1000 + r.x);
+        // 돌에 맞으면 1.5초 동안 드러나고, 휘청이는 동안 뒤로 젖혀진다
+        const sinceHit = r.hitAt ? (now - r.hitAt) / 1000 : 99;
+        if (sinceHit < 1.5 && !viewerGhost) { r.vis = Math.max(r.vis, 0.85 * (1 - sinceHit / 1.5) + 0.1); r.obj.visible = true; for (const m of ud.mats) m.opacity = r.vis; ud.faceMat.opacity = Math.min(1, r.vis * 1.6); }
+        if (r.obj.visible) A.animateGhost(r.obj, now / 1000 + r.x * (r.hit ? 0.5 : 1));
+        const stag = r.hit === 2 || sinceHit < C.STONE_STUN_S ? Math.max(0, 1 - sinceHit / 1.2) : 0;
+        r.obj.rotation.x = -0.35 * stag + (stag ? Math.sin(now / 40) * 0.05 * stag : 0);
       }
     }
   }
@@ -1158,7 +1339,8 @@ export class Game {
       const tt = now / 1000;
       const shake = fr * fr;
       cam.position.set(x + Math.sin(tt * 0.9) * 0.012 * shake, eye + bob + (me.hidden === null ? me.z : 0) + Math.sin(tt * 0.7 + 1) * 0.01 * shake, y);
-      cam.rotation.set(me.pitch + Math.sin(tt * 0.83) * 0.006 * shake, me.yaw + Math.sin(tt * 0.61 + 2) * 0.008 * shake, Math.sin(tt * 0.5) * 0.018 * shake, 'YXZ');
+      const hs = this.hitShakeAt ? Math.max(0, 1 - (now - this.hitShakeAt) / 700) : 0;
+      cam.rotation.set(me.pitch + Math.sin(tt * 0.83) * 0.006 * shake + Math.sin(tt * 47) * 0.03 * hs + 0.08 * hs, me.yaw + Math.sin(tt * 0.61 + 2) * 0.008 * shake + Math.sin(tt * 39 + 1) * 0.03 * hs, Math.sin(tt * 0.5) * 0.018 * shake + 0.06 * hs, 'YXZ');
       const fov = 72 - 9 * fr;
       if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
     }

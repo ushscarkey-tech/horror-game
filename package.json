@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "smoke": "node test/smoke.js",
+    "unit": "node test/unit.mjs",
     "load": "node test/load.js"
   },
   "engines": { "node": ">=20" },

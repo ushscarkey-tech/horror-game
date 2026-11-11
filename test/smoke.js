@@ -217,9 +217,12 @@ async function main() {
   const gAway = G.moveTo(40, 60, C.SPEED_GHOST);
   log('H2가 굴 입구로 이동');
   await H2.moveTo(M.CAVE.exit.x, M.CAVE.exit.y - 1, C.SPEED_RUN, 0.05);
+  // 입구가 아니라 굴 옆(동쪽)에서도 구출된다
+  await H2.moveTo(M.CAVE.x + 7.6, M.CAVE.exit.y - 1, C.SPEED_RUN, 0.05);
+  await H2.moveTo(M.CAVE.x + 7.6, M.CAVE.y, C.SPEED_RUN, 0.05);
   await H2.hold('rescue', 0, 3300);
   const rs = await H2.wait(m => m.t === 'event' && m.kind === 'rescued', 3000, 'rescued');
-  check(rs.id === H1.id, '굴 입구에서 3초 구출');
+  check(rs.id === H1.id, '굴 옆(입구 아닌 곳)에서 3초 구출');
   await gAway;
 
   // 숨기와 수색
@@ -305,13 +308,13 @@ async function main() {
   }));
   const ro = await A.wait(m => m.t === 'event' && m.kind === 'ritualOpen', 3000, 'ritualOpen');
   check(!!ro, '도구 5종을 모두 놓으면 의식이 열림');
-  // 두 명만 의식: 진행 안 됨
+  // 사람 3명이면 의식 인원은 2명(C.ritualNeed). 한 명만 하면 진행 안 됨
+  check(hs[0].snap.need === C.ritualNeed(3) && C.ritualNeed(3) === 2 && C.ritualNeed(4) === 2 && C.ritualNeed(7) === 3, `의식 인원: 사람 3~6명이면 2명(받은 값 ${hs[0].snap.need})`);
   hs[0].send({ t: 'interact', kind: 'ritual', phase: 'start' });
-  hs[1].send({ t: 'interact', kind: 'ritual', phase: 'start' });
   const t2 = Date.now();
   while (Date.now() - t2 < 2000) { for (const h of hs) h.sendPos(); await sleep(50); }
-  check(hs[0].snap.ritual === 0, '3명 미만이면 의식이 진행되지 않음');
-  hs[2].send({ t: 'interact', kind: 'ritual', phase: 'start' });
+  check(hs[0].snap.ritual === 0, '필요 인원(2명) 미만이면 의식이 진행되지 않음');
+  hs[1].send({ t: 'interact', kind: 'ritual', phase: 'start' });
   const keep2 = setInterval(() => { for (const h of hs) h.sendPos(); }, 50);
   const end2 = await A.wait(m => m.t === 'end', 12000, 'end2');
   clearInterval(keep2);

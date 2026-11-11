@@ -92,6 +92,7 @@ export class Match {
         signalReadyAt: 0, pingReadyAt: 0,
         stamina: 1, tired: false, crouch: false,
         stones: role === 'human' ? C.STONE_USES : 0, stoneReadyAt: 0,
+        stunUntil: 0, slowUntil: 0, hitAt: 0,
         phase: { inside: false, last: 0, level: 0 },
         coughAt: 0,
         bot: bot ? { target: null, nextAbility: now() + 4000, searchUntil: 0, wander: null, searched: new Map() } : null,
@@ -116,6 +117,7 @@ export class Match {
     }));
     this.ritual = 0;
     this.ritualOpen = false;
+    this.flying = []; this.stoneSeq = 0;
     this.clueRead = false;
 
     // ---- 등불과 사보타지
@@ -137,6 +139,8 @@ export class Match {
   get elapsed() { return Math.max(0, ((this.stats.endedAt || now()) - this.startedAt) / 1000); }
   get remaining() { return Math.max(0, this.duration - this.elapsed); }
   humans() { return [...this.ps.values()].filter(p => p.role === 'human'); }
+  // 의식 인원: 판의 사람 수로 정하고, 지금 살아 있는 사람이 더 적으면 그 수
+  ritualNeed() { return Math.max(1, Math.min(C.ritualNeed(this.humans().filter(h => !h.away).length), this.aliveHumans().length)); }
   ghosts() { return [...this.ps.values()].filter(p => p.role === 'ghost'); }
   aliveHumans() { return this.humans().filter(p => !p.jailed && !p.away); }
 
@@ -171,6 +175,22 @@ export class Match {
     if (!p.bot) this.evTo(p.id, { kind: 'teleport', x: r2(x), y: r2(y), tp: p.tp });
   }
 
+  // 사람의 달리기 기력. 화면이 보낸 '달리는 중' 표시로 줄이고 늘린다.
+  // (예전에는 도착 간격으로 속도를 쟀는데, 인터넷 지연으로 위치가 몰려 오면 달려도 거의 안 줄어서
+  //  화면 막대가 서버 값으로 튀어 올라가는 문제가 있었다.)
+  // 표시를 속여도 1초 평균 속도가 걷기보다 확실히 빠르면 달린 것으로 본다. 다 쓰면 걷는 속도까지만 허용.
+  updateStamina(p, run, ddt, moved) {
+    const w = p.stWin || (p.stWin = { d: 0, t: 0, run: 0 });
+    w.d += moved; w.t += ddt; if (run) w.run += ddt;
+    if (w.t < 1) return;
+    const fast = w.d / w.t > C.SPEED_WALK * 1.25;
+    const runT = fast ? w.t : w.run;
+    p.stamina = Math.max(0, Math.min(1, p.stamina - runT / C.STAMINA_RUN_S + (w.t - runT) / C.STAMINA_REGEN_S));
+    w.d = 0; w.t = 0; w.run = 0;
+    if (p.stamina <= 0) p.tired = true;
+    if (p.tired && p.stamina >= C.STAMINA_RESUME) p.tired = false;
+  }
+
   // ------------------------------------------------------------ 입력 처리
   onPos(id, m) {
     const p = this.ps.get(id);
@@ -181,21 +201,20 @@ export class Match {
     if ((m.tp | 0) !== p.tp) return; // 순간이동 전에 보낸 낡은 위치
     p.yaw = +m.yaw || 0; p.pitch = +m.pitch || 0; p.run = !!m.run; p.crouch = !!m.cr && p.role === 'human';
     p.z = Math.max(0, Math.min(1.5, +m.z || 0));
-    if (p.hidden !== null) return;
+    const t = now();
+    if (p.hidden !== null) {
+      // 숨어 있는 동안에도 기력은 찬다(화면과 같게)
+      if (p.role === 'human') this.updateStamina(p, false, Math.min(1, (t - p.lastPosAt) / 1000), 0);
+      p.lastPosAt = t;
+      return;
+    }
     let x = +m.x, y = +m.y;
     if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    const t = now();
     const dt = Math.max(0.02, (t - p.lastPosAt) / 1000);
-    // 사람의 달리기 기력: 걷는 속도보다 빠르게 움직이면 줄고, 아니면 찬다. 다 쓰면 걷는 속도까지만 허용
-    if (p.role === 'human') {
-      const sp = dist(x, y, p.x, p.y) / dt;
-      const ddt = Math.min(dt, 0.5);
-      if (sp > C.SPEED_WALK * 1.12) p.stamina = Math.max(0, p.stamina - ddt / C.STAMINA_RUN_S);
-      else p.stamina = Math.min(1, p.stamina + ddt / C.STAMINA_REGEN_S);
-      if (p.stamina <= 0) p.tired = true;
-      if (p.tired && p.stamina >= C.STAMINA_RESUME) p.tired = false;
-    }
-    const vmax = p.role === 'ghost' ? C.SPEED_GHOST : p.tired ? C.SPEED_WALK : C.SPEED_RUN;
+    if (p.role === 'human') this.updateStamina(p, !!m.run, Math.min(dt, 0.5), dist(x, y, p.x, p.y));
+    let vmax = p.role === 'ghost' ? C.SPEED_GHOST : p.tired ? C.SPEED_WALK : C.SPEED_RUN;
+    // 돌에 맞은 창귀: 화면에 전해질 시간(0.5초)을 준 뒤 느린 속도로 검사
+    if (p.role === 'ghost' && t > p.hitAt + 500 && t < p.slowUntil) vmax *= C.STONE_SLOW_MUL;
     const allowed = vmax * C.SPEED_CHECK_SLACK * dt + 1.0;
     if (dist(x, y, p.x, p.y) > allowed) {
       // 순간이동 막기: 마지막 위치로 되돌림
@@ -501,24 +520,59 @@ export class Match {
     return true;
   }
 
-  // 돌 던지기: 바라보는 쪽으로 던져, 떨어진 곳에서 소리가 난다(창귀를 꾄다)
-  onThrow(id) {
+  // 돌 던지기: 화면에서 보여 준 예상 궤도 그대로 포물선으로 날아간다(M.stoneArc를 서버와 화면이 같이 쓴다)
+  onThrow(id, m = {}) {
     const p = this.ps.get(id);
     const t = now();
     if (!p || this.over || this.inIntro || p.role !== 'human' || p.jailed || p.away || p.hidden !== null) return;
     if (p.stones <= 0 || t < p.stoneReadyAt) { this.evTo(p.id, { kind: 'stoneFail', why: p.stones <= 0 ? 'none' : 'cooldown' }); return; }
     p.stones--; p.stoneReadyAt = t + C.STONE_COOLDOWN_S * 1000;
-    const fx = -Math.sin(p.yaw), fy = -Math.cos(p.yaw);
-    const r = C.STONE_RANGE * (0.85 + this.rnd() * 0.3);
-    const x = Math.max(1, Math.min(M.MAP_SIZE - 1, p.x + fx * r)), y = Math.max(1, Math.min(M.MAP_SIZE - 1, p.y + fy * r));
-    this.sound('stoneThrow', p.x, p.y, 0.6);
-    // 떨어지는 소리는 날아가는 시간 뒤에
-    setTimeout(() => {
-      if (this.over) return;
-      this.sound('stoneLand', x, y, 1);
-      this.lastNoise = { x, y, at: now(), kind: 'stone' };
-    }, 650);
+    // 화면이 보낸 위치가 서버 위치와 가까우면 그대로 쓴다(예상 궤도와 맞추려고)
+    let x = +m.x, y = +m.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || dist(x, y, p.x, p.y) > 2) { x = p.x; y = p.y; }
+    const yaw = Number.isFinite(+m.yaw) ? +m.yaw : p.yaw;
+    const pitch = Number.isFinite(+m.pitch) ? Math.max(-1.45, Math.min(1.45, +m.pitch)) : p.pitch;
+    const eye0 = (p.crouch ? C.EYE_HEIGHT_CROUCH : C.EYE_HEIGHT) + (p.z || 0);
+    const eye = Number.isFinite(+m.eye) ? Math.max(C.EYE_HEIGHT_CROUCH, Math.min(C.EYE_HEIGHT + 1.6, +m.eye)) : eye0;
+    const L = M.stoneLaunch(x, y, eye, yaw, pitch);
+    const arc = M.stoneArc(L, this.col);
+    const sid = ++this.stoneSeq;
+    this.flying.push({ sid, by: p.id, arc, t0: t, i: 1 });
+    this.ev({ kind: 'stone', sid, by: p.id, L });
+    this.sound('stoneThrow', x, y, 0.6);
     this.evTo(p.id, { kind: 'stoneOk', left: p.stones });
+  }
+
+  // 날아가는 돌: 지나간 점마다 창귀에 맞았는지 본다
+  updateStones(t) {
+    for (let k = this.flying.length - 1; k >= 0; k--) {
+      const f = this.flying[k];
+      const el = (t - f.t0) / 1000;
+      const pts = f.arc.pts;
+      let hit = null;
+      while (f.i < pts.length && pts[f.i][3] <= el && !hit) {
+        const [x, y, h] = pts[f.i];
+        for (const g of this.ghosts()) {
+          if (g.away) continue;
+          if (dist(x, y, g.x, g.y) <= M.STONE.ghostR && h <= M.STONE.ghostH + (g.z || 0)) { hit = { g, x, y, h }; break; }
+        }
+        f.i++;
+      }
+      if (hit) {
+        const g = hit.g;
+        g.hitAt = t; g.stunUntil = t + C.STONE_STUN_S * 1000; g.slowUntil = t + (C.STONE_STUN_S + C.STONE_SLOW_S) * 1000;
+        if (g.action) { if (!g.bot) this.evTo(g.id, { kind: 'actionFail', what: g.action.kind, why: 'hit' }); g.action = null; }
+        this.ev({ kind: 'stoneHit', sid: f.sid, by: f.by, gid: g.id, x: r2(hit.x), y: r2(hit.y), h: r2(hit.h) });
+        this.sound('stoneHit', hit.x, hit.y, 1);
+        this.lastNoise = { x: hit.x, y: hit.y, at: t, kind: 'stone' };
+        this.flying.splice(k, 1);
+      } else if (f.i >= pts.length) {
+        const e = f.arc.end;
+        this.sound('stoneLand', e.x, e.y, 1);
+        this.lastNoise = { x: e.x, y: e.y, at: t, kind: 'stone' };
+        this.flying.splice(k, 1);
+      }
+    }
   }
 
   onPing(id, m) {
@@ -564,9 +618,11 @@ export class Match {
     this.wasAsleep = asleep;
     // 봇
     if (!asleep) for (const p of this.ps.values()) if (p.bot) updateBot(this, p, dt);
+    if (this.flying.length) this.updateStones(t);
 
     // 잡기(창귀 1.6m)
     for (const g of asleep ? [] : this.ghosts()) {
+      if (t < g.stunUntil) continue; // 돌에 맞아 휘청이는 동안은 못 잡는다
       for (const h of this.humans()) {
         if (h.jailed || h.hidden !== null || h.away) continue;
         if (dist(g.x, g.y, h.x, h.y) <= C.CATCH_DIST) this.catchHuman(h, g);
@@ -588,7 +644,7 @@ export class Match {
     // 의식
     if (this.ritualOpen) {
       const alive = this.aliveHumans().filter(h => h.hidden === null);
-      const need = Math.max(1, Math.min(C.RITUAL_MIN_PEOPLE, this.aliveHumans().length));
+      const need = this.ritualNeed();
       const on = alive.filter(h => h.action && h.action.kind === 'ritual').length;
       if (on >= need) this.ritual += dt;
       else this.ritual = Math.max(0, this.ritual - dt * C.RITUAL_DECAY_PER_S);
@@ -681,6 +737,7 @@ export class Match {
       if (p.carry.length) e.c = p.carry.slice();
       if (p.z > 0.02) e.z = r2(p.z);
       if (p.crouch) e.cr = 1;
+      if (p.role === 'ghost' && t < p.slowUntil) e.hit = t < p.stunUntil ? 2 : 1;
       if (!concealed || p.id === id) { e.x = r2(p.x); e.y = r2(p.y); }
       players.push(e);
     }
@@ -696,6 +753,7 @@ export class Match {
       }),
       lamps: this.lamps.map(v => (v ? 1 : 0)),
       ritual: this.ritualOpen ? Math.round((this.ritual / C.RITUAL_HOLD_S) * 100) / 100 : -1,
+      need: this.ritualNeed(),
       sab: {
         lamps: this.sab.lamps ? 1 : 0,
         plague: this.sab.plague ? 1 : 0,
@@ -719,6 +777,7 @@ export class Match {
         if (me.ability) m.ab = { k: me.ability.kind, cd: Math.max(0, (me.ability.readyAt - t) / 1000), u: me.ability.uses === Infinity ? -1 : me.ability.uses };
         m.sab = { cd: Math.max(0, (this.sab.readyAt - t) / 1000), lamps: C.SABOTAGE_USES - this.sab.used.lamps, plague: C.SABOTAGE_USES - this.sab.used.plague };
         m.left = this.aliveHumans().length;
+        if (t < me.slowUntil) { m.slow = Math.round((me.slowUntil - t) / 100) / 10; m.stun = Math.max(0, Math.round((me.stunUntil - t) / 100) / 10); }
         if (t < this.revealUntil) {
           m.reveal = this.aliveHumans().map(h => [r2(h.x), r2(h.y)]);
         }

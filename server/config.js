@@ -23,6 +23,8 @@ export const CONFIG = {
   ROUND_CHOICES: [300, 600, 1200],
   FINAL_BELL_S: 60,            // 마지막 몇 초부터 낮은 종을 울릴지
   FINAL_BELL_EVERY_S: 15,
+  // 의식에 필요한 사람 수: 사람이 2~6명이면 2명, 7명 이상이면 3명(남은 사람이 더 적으면 남은 사람 모두)
+  ritualNeed(n) { return n <= 1 ? 1 : n <= 6 ? 2 : 3; },
   ghostCountAuto(n) { return n <= 5 ? 1 : n <= 9 ? 2 : n <= 14 ? 3 : n <= 17 ? 4 : 5; },
   // 시작 전 전설 이야기(모두가 준비를 누르면 일찍 시작)
   INTRO_SECONDS: 150,         // 역할, 전설, 마을 둘러보기, 규칙(모두 준비하면 일찍 끝)
@@ -40,10 +42,13 @@ export const CONFIG = {
   STAMINA_REGEN_S: 9,
   STAMINA_RESUME: 0.3,         // 다 쓰면 이만큼 찰 때까지 못 달린다
   EYE_HEIGHT_CROUCH: 1.05,
-  // 돌 던지기(T): 앞으로 던져 떨어진 곳에서 소리가 난다. 창귀를 꾀는 데 쓴다
+  // 돌 던지기(T 누르고 조준, 떼면 던짐): 포물선으로 날아가 떨어진 곳에서 소리가 난다.
+  // 창귀에게 맞으면 잠깐 휘청이고(못 잡음) 한동안 느려진다
   STONE_USES: 3,
-  STONE_COOLDOWN_S: 12,
-  STONE_RANGE: 14,
+  STONE_COOLDOWN_S: 10,
+  STONE_STUN_S: 0.9,
+  STONE_SLOW_S: 4,
+  STONE_SLOW_MUL: 0.5,
   PLAGUE_SPEED_MUL: 0.75,
   PLAYER_RADIUS: 0.35,
   EYE_HEIGHT: 1.6,
@@ -67,7 +72,6 @@ export const CONFIG = {
   PLACE_HOLD_S: 2,
   RITUAL_RADIUS: 5,
   RITUAL_HOLD_S: 8,
-  RITUAL_MIN_PEOPLE: 3,        // 14번: 의식 인원
   RITUAL_DECAY_PER_S: 0.5,     // 인원이 모자랄 때 줄어드는 속도(초당)
   TOOL_MIN_GAP: 35,
   TOOL_FROM_HUMAN_START: 30,

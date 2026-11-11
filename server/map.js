@@ -80,7 +80,7 @@ export const CLUE = { x: 60, y: 44, r: 2 };
 // 호랑이 굴은 두 곳(북동쪽, 북서쪽). 잡힌 사람은 갇힌 사람이 적은 굴로 나뉘어 들어간다.
 const caveAt = (id, x, y) => ({
   id, x, y, rock: 6.2, jail: 3,
-  rescue: { x, y: y + 4.5, r: 3 },
+  rescue: { x, y, r: 9.2 }, // 구출 구역: 굴 바위 둘레 전체(바위 바깥, 이 반경 안 어디서든)
   zone: 8.6,
   exit: { x, y: y + 7.9 }, // 구출된 사람이 나오는 자리(바위 바깥)
 });
@@ -226,27 +226,84 @@ export function generateForestTrees(seed) {
 // circles: {x,y,r,ghost:bool(창귀도 막힘)}, rects: {x0,y0,x1,y1,ghost}, segs: {ax,ay,bx,by,h(반두께),ghost}
 export function buildColliders(seed) {
   const circles = [], rects = [], segs = [];
-  for (const t of generateForestTrees(seed)) circles.push({ x: t.x, y: t.y, r: 0.5, ghost: true });
-  for (const [x, y] of EDGE_TREES) circles.push({ x, y, r: 0.5, ghost: true });
-  circles.push({ x: DANGSAN.x, y: DANGSAN.y, r: DANGSAN.trunk, ghost: true });
-  circles.push({ x: SHRINE.x, y: SHRINE.y, r: SHRINE.mound, ghost: true });
-  circles.push({ x: WELL.x, y: WELL.y, r: WELL.r, ghost: true });
-  for (const c of CAVES) circles.push({ x: c.x, y: c.y, r: c.rock, ghost: true, cave: true });
+  for (const t of generateForestTrees(seed)) circles.push({ x: t.x, y: t.y, r: 0.5, ghost: true, top: 9 });
+  for (const [x, y] of EDGE_TREES) circles.push({ x, y, r: 0.5, ghost: true, top: 9 });
+  circles.push({ x: DANGSAN.x, y: DANGSAN.y, r: DANGSAN.trunk, ghost: true, top: 12 });
+  circles.push({ x: SHRINE.x, y: SHRINE.y, r: SHRINE.mound, ghost: true, top: 1.1 });
+  circles.push({ x: WELL.x, y: WELL.y, r: WELL.r, ghost: true, top: 0.85 });
+  for (const c of CAVES) circles.push({ x: c.x, y: c.y, r: c.rock, ghost: true, cave: true, top: c.rock * 0.78 - 0.6 });
   for (const b of BUILDINGS) {
     // 집은 창귀도 지나갈 수 없다(창귀는 담장만 통과)
-    rects.push({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, ghost: true });
+    rects.push({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h, ghost: true, top: BUILDING.base + BUILDING.wall + BUILDING.roof });
     if (b.maru) {
-      rects.push({ x0: b.maru.x - b.maru.w / 2, y0: b.y + b.h, x1: b.maru.x + b.maru.w / 2, y1: b.y + b.h + BUILDING.maruDepth, ghost: true });
+      rects.push({ x0: b.maru.x - b.maru.w / 2, y0: b.y + b.h, x1: b.maru.x + b.maru.w / 2, y1: b.y + b.h + BUILDING.maruDepth, ghost: true, top: BUILDING.maruHeight + 0.1 });
     }
   }
   for (const w of WALLS) {
     const spec = WALL_SPEC[w.kind];
     for (let i = 0; i < w.pts.length - 1; i++) {
       const [ax, ay] = w.pts[i], [bx, by] = w.pts[i + 1];
-      segs.push({ ax, ay, bx, by, h: spec.t / 2, ghost: false });
+      segs.push({ ax, ay, bx, by, h: spec.t / 2, ghost: false, top: spec.h + (w.kind === 'wall' ? 0.3 : 0) });
     }
   }
   return { circles, rects, segs };
+}
+
+// ---------------------------------------------------------------- 돌 던지기(포물선)
+// 서버와 화면이 같은 함수로 궤적을 계산한다. 그래서 던지기 전에 보여 주는 예상 궤도와 실제로 날아가는 길이 같다.
+export const STONE = { speed: 15.5, g: 16, lift: 0.18, dt: 1 / 60, maxT: 3.5, ghostR: 0.8, ghostH: 2.6 };
+
+// 던지는 사람 위치, 눈높이, 바라보는 방향(yaw, pitch; pitch는 위가 +)
+export function stoneLaunch(x, y, eye, yaw, pitch) {
+  const a = Math.max(-0.7, Math.min(1.15, pitch + STONE.lift));
+  const fx = -Math.sin(yaw), fy = -Math.cos(yaw), c = Math.cos(a);
+  // 오른손으로 던지므로 오른쪽 어깨(0.3m)에서 출발한다. 그래서 내 눈에도 포물선이 휘어 보인다
+  const rx = Math.cos(yaw), ry = -Math.sin(yaw);
+  return { x: x + fx * 0.35 + rx * 0.3, y: y + fy * 0.35 + ry * 0.3, h: Math.max(0.6, eye - 0.25), vx: fx * c * STONE.speed, vy: fy * c * STONE.speed, vh: Math.sin(a) * STONE.speed };
+}
+
+function stoneBlocked(x, y, h, col) {
+  if (x < 0.5 || y < 0.5 || x > MAP_SIZE - 0.5 || y > MAP_SIZE - 0.5) return true;
+  for (const c of col.circles) if (h < c.top && (x - c.x) ** 2 + (y - c.y) ** 2 < c.r * c.r) return true;
+  for (const q of col.rects) if (h < q.top && x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) return true;
+  for (const s of col.segs) {
+    if (h >= s.top) continue;
+    const dx = s.bx - s.ax, dy = s.by - s.ay, L2 = dx * dx + dy * dy || 1e-6;
+    const k = Math.max(0, Math.min(1, ((x - s.ax) * dx + (y - s.ay) * dy) / L2));
+    if (Math.hypot(x - s.ax - dx * k, y - s.ay - dy * k) < s.h + 0.08) return true;
+  }
+  return false;
+}
+
+// 궤적: 점 목록 [x, y, h, t]와 끝점. 집, 담, 나무, 바위에 맞으면 그 자리에서 아래로 떨어진다.
+export function stoneArc(L, col) {
+  const pts = [[L.x, L.y, L.h, 0]];
+  let { x, y, h, vx, vy, vh } = L, t = 0, wall = false;
+  const dt = STONE.dt;
+  while (t < STONE.maxT) {
+    const nx = x + vx * dt, ny = y + vy * dt;
+    vh -= STONE.g * dt;
+    const nh = h + vh * dt;
+    t += dt;
+    if (nh <= 0) {
+      const k = h / Math.max(1e-6, h - nh); // 땅에 닿는 정확한 지점
+      x += (nx - x) * k; y += (ny - y) * k; h = 0; t -= dt * (1 - k);
+      pts.push([x, y, 0, t]);
+      break;
+    }
+    if (stoneBlocked(nx, ny, nh, col)) {
+      // 막힌 데 부딪혀 툭 떨어진다
+      wall = true;
+      const fall = Math.sqrt((2 * h) / STONE.g);
+      const steps = Math.max(1, Math.ceil(fall / dt));
+      for (let i = 1; i <= steps; i++) { const tt = (fall * i) / steps; pts.push([x, y, Math.max(0, h - 0.5 * STONE.g * tt * tt), t + tt]); }
+      t += fall; h = 0;
+      break;
+    }
+    x = nx; y = ny; h = nh;
+    pts.push([x, y, h, t]);
+  }
+  return { pts, end: { x, y, t, wall } };
 }
 
 // 원(플레이어)을 충돌체 밖으로 밀어낸다. ghost=true면 담장·돌담만 통과(집, 나무, 바위는 막힌다).

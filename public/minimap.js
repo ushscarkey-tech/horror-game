@@ -47,8 +47,9 @@ function drawBase(size) {
   dot(M.WELL.x, M.WELL.y, 1.8, '#5a9ac8');
   dot(M.DANGSAN.x, M.DANGSAN.y, 2.6, '#3f7a4a');
   for (const c of M.CAVES) {
-    dot(c.x, c.y, 5, '#6a2a22');
-    dot(c.rescue.x, c.rescue.y, c.rescue.r, 'rgba(90,170,230,.55)');
+    // 구출 구역은 굴 둘레 띠(파랑), 가운데가 굴 바위
+    dot(c.rescue.x, c.rescue.y, c.rescue.r, 'rgba(90,170,230,.45)');
+    dot(c.x, c.y, c.rock, '#6a2a22');
     g.strokeStyle = 'rgba(200,190,170,.7)'; g.setLineDash([3, 3]); g.lineWidth = 1;
     g.beginPath(); g.arc(c.x * k, c.y * k, c.zone * k, 0, 7); g.stroke(); g.setLineDash([]);
   }
@@ -136,7 +137,7 @@ export class Minimap {
     if (me.role === 'ghost') {
       if (g.wakeLeft > 0) return { text: t('obj_ghost_wait') };
       if (s.ritual >= 0) return { text: t('obj_ghost_ritual'), x: M.SHRINE.x, y: M.SHRINE.y };
-      if (anyJailed) return { text: t('obj_ghost_guard'), x: jailCave.rescue.x, y: jailCave.rescue.y + 3, soft: true };
+      if (anyJailed) return { text: t('obj_ghost_guard'), x: jailCave.exit.x, y: jailCave.exit.y, soft: true };
       return { text: t('obj_ghost_hunt') };
     }
     if (me.jailed) return { text: t('obj_jailed') };

@@ -576,6 +576,24 @@ export class AudioEngine {
     const og = ctx.createGain(); this.env(og, t, 0.003, 0.6, 0.12);
     o.connect(og).connect(out); o.start(t); o.stop(t + 0.2);
   }
+  // 돌이 창귀에 맞음: 둔탁한 퍽 소리 + 짧고 낮은 신음(쉿)
+  s_stoneHit(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const out = this.out(pos, gain, true);
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(55, t + 0.18);
+    const og = ctx.createGain(); this.env(og, t, 0.002, 1.0, 0.2);
+    o.connect(og).connect(out); o.start(t); o.stop(t + 0.3);
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+    const g = ctx.createGain(); this.env(g, t, 0.002, 0.8, 0.09);
+    s.connect(f).connect(g).connect(out); s.start(t, Math.random(), 0.15);
+    // 창귀의 쉰 숨: 낮게 내려가는 띠 잡음
+    const h = this.noiseSrc();
+    const hf = ctx.createBiquadFilter(); hf.type = 'bandpass'; hf.Q.value = 6;
+    hf.frequency.setValueAtTime(1300, t + 0.08); hf.frequency.exponentialRampToValueAtTime(380, t + 0.75);
+    const hg = ctx.createGain(); hg.gain.setValueAtTime(0, t + 0.08); hg.gain.linearRampToValueAtTime(0.55, t + 0.18); hg.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+    h.connect(hf).connect(hg).connect(out); h.start(t + 0.08, Math.random(), 0.8);
+  }
   // 기력이 바닥났을 때 거친 숨 두 번
   s_pant(_p, gain) {
     const ctx = this.ctx, t = ctx.currentTime;

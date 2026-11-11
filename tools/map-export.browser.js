@@ -357,12 +357,13 @@ function buildSvg(M, S, inst, A) {
   out.push(T(Cl.x, Cl.y + 2.8, `단서판 (${Cl.x},${Cl.y})`, 0.6));
   // 호랑이 굴(두 곳)
   for (const Cv of M.CAVES) {
+  out.push(`<circle cx="${Cv.rescue.x}" cy="${Cv.rescue.y}" r="${Cv.rescue.r}" fill="rgba(80,160,220,.25)" stroke="#2a6a9a" stroke-width=".08"/>`);
   out.push(`<circle cx="${Cv.x}" cy="${Cv.y}" r="${Cv.zone}" fill="none" stroke="#8a8370" stroke-width=".14" stroke-dasharray=".6 .5"/><circle cx="${Cv.x}" cy="${Cv.y}" r="${Cv.rock}" fill="#a09a8e" stroke="#4a4640" stroke-width=".12"/><circle cx="${Cv.x}" cy="${Cv.y}" r="${Cv.jail}" fill="#5a3a30" opacity=".5"/>`);
   out.push(`<path d="M ${Cv.x - 2} ${f(Cv.y + Cv.rock + 0.15)} A 2 2 0 0 0 ${Cv.x + 2} ${f(Cv.y + Cv.rock + 0.15)} Z" fill="#000"/>`);
-  out.push(`<circle cx="${Cv.rescue.x}" cy="${Cv.rescue.y}" r="${Cv.rescue.r}" fill="rgba(80,160,220,.25)" stroke="#2a6a9a" stroke-width=".08"/><circle cx="${Cv.exit.x}" cy="${Cv.exit.y}" r=".35" fill="#2a6a9a"/>`);
+  out.push(`<circle cx="${Cv.exit.x}" cy="${Cv.exit.y}" r=".35" fill="#2a6a9a"/>`);
   out.push(T(Cv.x, Cv.y - 0.3, '호랑이 굴', 1.1, { weight: 700, fill: '#fff' }));
   out.push(T(Cv.x, Cv.y + 1.0, `바위 r${Cv.rock} · 감옥 r${Cv.jail}`, 0.55, { fill: '#fff' }));
-  out.push(T(Cv.rescue.x + 4.2, Cv.rescue.y + 0.3, `구출 구역 (${Cv.rescue.x},${Cv.rescue.y}) r${Cv.rescue.r}`, 0.55, { anchor: 'start' }));
+  out.push(T(Cv.rescue.x + Cv.rescue.r + 0.4, Cv.rescue.y + 0.3, `구출 구역: 굴 둘레 r${Cv.rescue.r} 안(바위 밖)`, 0.55, { anchor: 'start' }));
   out.push(T(Cv.x, Cv.y - Cv.zone - 0.4, `흰 돌 점선 r${Cv.zone}`, 0.5, { cls: 'sm' }));
   }
   out.push(dots('cave_boulder', '#8a8478', t => t.scale[0] * 0.9));
