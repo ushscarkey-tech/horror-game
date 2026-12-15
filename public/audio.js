@@ -745,6 +745,42 @@ export class AudioEngine {
     s.connect(f).connect(g).connect(this.out(null, gain)); s.start(t, Math.random(), 0.6);
   }
   s_lampsOut(_p, gain) { this.s_lampOff(null, gain); }
+  // 금줄 끊기: 짚 새끼줄이 툭 끊어지는 소리와 낮은 울림
+  s_ropeSnap(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 1.2;
+    const g = ctx.createGain(); this.env(g, t, 0.003, 0.5, 0.12);
+    s.connect(f).connect(g).connect(this.out(pos, gain)); s.start(t, Math.random(), 0.2);
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(70, t + 0.05); o.frequency.exponentialRampToValueAtTime(45, t + 1.6);
+    const g2 = ctx.createGain(); this.env(g2, t + 0.05, 0.05, 0.35, 1.5);
+    o.connect(g2).connect(this.out(pos, gain)); o.start(t); o.stop(t + 1.8);
+  }
+  // 그믐 안개: 길게 밀려오는 바람 소리(방향 없음)
+  s_fogRoll(_p, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.Q.value = 3;
+    f.frequency.setValueAtTime(180, t); f.frequency.linearRampToValueAtTime(700, t + 2); f.frequency.linearRampToValueAtTime(220, t + 4.5);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.5, t + 1.8); g.gain.linearRampToValueAtTime(0.0001, t + 4.5);
+    s.connect(f).connect(g).connect(this.out(null, gain)); s.start(t, Math.random(), 4.6);
+  }
+  // 도깨비불이 터짐: 푸석 터지는 소리 뒤로 높은 웃음 같은 떨림
+  s_wispBurst(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1200;
+    const g = ctx.createGain(); this.env(g, t, 0.005, 0.6, 0.35);
+    s.connect(f).connect(g).connect(this.out(pos, gain)); s.start(t, Math.random(), 0.45);
+    const o = ctx.createOscillator(); o.type = 'triangle';
+    const lfo = ctx.createOscillator(); lfo.frequency.value = 9; const lg = ctx.createGain(); lg.gain.value = 60;
+    lfo.connect(lg).connect(o.frequency);
+    o.frequency.setValueAtTime(900, t + 0.1); o.frequency.exponentialRampToValueAtTime(500, t + 1.4);
+    const g2 = ctx.createGain(); this.env(g2, t + 0.1, 0.05, 0.18, 1.2);
+    o.connect(g2).connect(this.out(pos, gain)); o.start(t + 0.1); lfo.start(t + 0.1); o.stop(t + 1.5); lfo.stop(t + 1.5);
+  }
   s_lamp(pos, gain) {
     const ctx = this.ctx, t = ctx.currentTime;
     const s = this.noiseSrc();

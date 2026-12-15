@@ -50,8 +50,9 @@ export class TouchControls {
       right += btn('Tab', '👁', t('t_spect'), 'jail');
     } else {
       right += btn('KeyQ', 'Q', t('ability_' + (g.me.ability || 'lure')));
-      right += btn('KeyF', 'F', t('sabotage_lamps'));
-      right += btn('KeyG', 'G', t('sabotage_plague'));
+      right += btn('KeyF', 'F', t('sabotage_geumjul'));
+      right += btn('KeyG', 'G', t('sabotage_fog'));
+      right += btn('KeyV', 'V', t('sabotage_wisp'));
     }
     document.getElementById('touchBtns').innerHTML = right;
     document.getElementById('touchTop').innerHTML =

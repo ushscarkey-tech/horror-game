@@ -1,4 +1,4 @@
-// 그믐골 규칙: 역할 배정, 도구 스폰, 잡기, 구출, 숨기, 의식, 능력, 사보타지, 승패.
+// 그믐골 규칙: 역할 배정, 도구 스폰, 잡기, 구출, 숨기, 의식, 능력, 사보타지(금줄, 안개, 도깨비불), 승패.
 // 서버 권한이다. 클라이언트는 위치와 요청만 보낸다.
 
 import { CONFIG as C } from './config.js';
@@ -94,7 +94,7 @@ export class Match {
         stones: role === 'human' ? C.STONE_USES : 0, stoneReadyAt: 0,
         stunUntil: 0, slowUntil: 0, hitAt: 0,
         phase: { inside: false, last: 0, level: 0 },
-        coughAt: 0,
+        markUntil: 0,
         bot: bot ? { target: null, nextAbility: now() + 4000, searchUntil: 0, wander: null, searched: new Map() } : null,
       };
       if (role === 'ghost') {
@@ -120,12 +120,13 @@ export class Match {
     this.flying = []; this.stoneSeq = 0;
     this.clueRead = false;
 
-    // ---- 등불과 사보타지
+    // ---- 등불(장식, 늘 켜짐)과 사보타지
     this.lamps = M.LAMPS.map(() => true);
     this.sab = {
-      readyAt: 0, used: { lamps: 0, plague: 0 },
-      lamps: false,
-      plague: false, herbs: [], herbsHave: 0, cure: 0,
+      readyAt: 0, used: { geumjul: 0, fog: 0, wisp: 0 },
+      geumjul: null,   // { until, prog }
+      fogUntil: 0,
+      wisps: [],       // [{ x, y, until, gone }]
     };
     this.nextBellAt = 0;
     this.revealUntil = 0;
@@ -293,7 +294,7 @@ export class Match {
 
     // 길게 누르기 동작
     const holds = {
-      pickup: H, place: H, rescue: H, ritual: H, lamp: H, herb: H, cure: H,
+      pickup: H, place: H, rescue: H, ritual: H, geumjul: H,
       search: G,
     };
     if (!holds[kind]) return;
@@ -304,8 +305,7 @@ export class Match {
   holdTime(kind) {
     return {
       pickup: C.PICKUP_HOLD_S, place: C.PLACE_HOLD_S, rescue: C.RESCUE_HOLD_S,
-      ritual: C.RITUAL_HOLD_S, lamp: C.LAMP_HOLD_S, herb: C.HERB_HOLD_S,
-      cure: C.CURE_HOLD_S, search: C.SEARCH_HOLD_S,
+      ritual: C.RITUAL_HOLD_S, geumjul: C.GEUMJUL_HOLD_S, search: C.SEARCH_HOLD_S,
     }[kind];
   }
 
@@ -314,6 +314,10 @@ export class Match {
     const slack = 0.6;
     switch (kind) {
       case 'pickup': {
+        if ((iid | 0) >= 100) {
+          const w = this.sab.wisps[(iid | 0) - 100];
+          return !!w && !w.gone && now() < w.until && dist(p.x, p.y, w.x, w.y) <= C.PICKUP_RADIUS + slack;
+        }
         const t = this.tools[iid | 0];
         return t && t.state === 'ground' && dist(p.x, p.y, t.x, t.y) <= C.PICKUP_RADIUS + slack;
       }
@@ -326,17 +330,10 @@ export class Match {
         const cv = M.CAVES.find(c => dist(p.x, p.y, c.rescue.x, c.rescue.y) <= c.rescue.r + slack);
         return !!cv && this.humans().some(q => q.jailed && !q.away && M.nearestCave(q.x, q.y) === cv);
       }
-      case 'lamp': {
-        const L = M.LAMPS[iid | 0];
-        return L && !this.lamps[iid | 0] && dist(p.x, p.y, L[0], L[1]) <= C.LAMP_RADIUS + slack;
+      case 'geumjul': {
+        const g = M.GEUMJUL[iid | 0];
+        return !!this.sab.geumjul && !!g && dist(p.x, p.y, g.x, g.y) <= C.GEUMJUL_RADIUS + slack;
       }
-      case 'herb': {
-        const h = this.sab.herbs[iid | 0];
-        return this.sab.plague && h && !h.taken && dist(p.x, p.y, h.x, h.y) <= C.HERB_RADIUS + slack;
-      }
-      case 'cure':
-        return this.sab.plague && this.sab.herbsHave >= C.PLAGUE_HERBS &&
-          dist(p.x, p.y, M.WELL.x, M.WELL.y) <= C.CURE_RADIUS + slack;
       case 'search': {
         const s = M.HIDING_SPOTS[iid | 0];
         return s && dist(p.x, p.y, s.x, s.y) <= C.SEARCH_RADIUS + slack;
@@ -350,6 +347,7 @@ export class Match {
     p.action = null;
     switch (a.kind) {
       case 'pickup': {
+        if ((a.id | 0) >= 100) { this.burstWisp(p, (a.id | 0) - 100); break; }
         const t = this.tools[a.id | 0];
         t.state = 'carried'; t.by = p.id; t.everPicked = true;
         p.carry.push(t.i);
@@ -388,23 +386,6 @@ export class Match {
         }
         break;
       }
-      case 'lamp': {
-        this.lamps[a.id | 0] = true;
-        this.sound('lamp', M.LAMPS[a.id | 0][0], M.LAMPS[a.id | 0][1], 0.5);
-        if (this.sab.lamps && this.lamps.filter(Boolean).length >= C.LAMPS_TO_RESOLVE) {
-          this.sab.lamps = false;
-          this.lamps = this.lamps.map(() => true);
-          this.ev({ kind: 'sabResolved', sab: 'lamps' });
-        }
-        break;
-      }
-      case 'herb': {
-        const h = this.sab.herbs[a.id | 0];
-        h.taken = true; this.sab.herbsHave++;
-        this.sound('pickup', h.x, h.y, 0.5);
-        this.ev({ kind: 'herb', have: this.sab.herbsHave }, this.toHumans);
-        break;
-      }
       case 'search': {
         const s = M.HIDING_SPOTS[a.id | 0];
         this.sound('rustle', s.x, s.y, 0.9);
@@ -415,6 +396,85 @@ export class Match {
       }
     }
     if (!p.bot) this.evTo(p.id, { kind: 'actionDone', what: a.kind });
+  }
+
+  // 도깨비불(가짜 도구)을 주우려 함: 터지면서 그 사람이 한동안 창귀에게 드러난다
+  burstWisp(p, i) {
+    const w = this.sab.wisps[i];
+    if (!w || w.gone) return;
+    w.gone = true;
+    p.markUntil = now() + C.WISP_REVEAL_S * 1000;
+    this.ev({ kind: 'wispBurst', id: p.id, x: r2(w.x), y: r2(w.y), dur: C.WISP_REVEAL_S });
+    this.sound('wispBurst', w.x, w.y, 1);
+    this.lastNoise = { x: w.x, y: w.y, at: now(), kind: 'wisp' };
+  }
+
+  sabActive(key) {
+    const t = now();
+    if (key === 'geumjul') return !!this.sab.geumjul;
+    if (key === 'fog') return t < this.sab.fogUntil;
+    if (key === 'wisp') return this.sab.wisps.some(w => !w.gone && t < w.until);
+    return false;
+  }
+
+  // 도깨비불 자리: 이번 판에 안 쓰인 도구 후보지 중 진짜 도구와 떨어진 곳
+  wispSpots() {
+    const cands = [];
+    M.TOOLS.forEach((tool, i) => tool.spots.forEach((sp, k) => { if (k !== this.tools[i].spot) cands.push(sp); }));
+    const far = cands.filter(([x, y]) => this.tools.every(tl => tl.state !== 'ground' || dist(x, y, tl.x, tl.y) > 12));
+    return shuffle(far.length >= C.WISP_COUNT ? far : cands, this.rnd).slice(0, C.WISP_COUNT);
+  }
+
+  startSabotage(p, key) {
+    const t = now();
+    if (key === 'geumjul') {
+      this.sab.geumjul = { until: t + C.GEUMJUL_S * 1000, prog: 0 };
+      this.sound('ropeSnap', M.GEUMJUL[0].x, M.GEUMJUL[0].y, 1);
+      this.sound('ropeSnap', M.GEUMJUL[1].x, M.GEUMJUL[1].y, 1);
+    } else if (key === 'fog') {
+      this.sab.fogUntil = t + C.FOG_S * 1000;
+      this.ev({ kind: 'sound', name: 'fogRoll', gain: 0.8 });
+    } else if (key === 'wisp') {
+      this.sab.wisps = this.wispSpots().map(([x, y]) => ({ x, y, until: t + C.WISP_S * 1000, gone: false }));
+    }
+    this.ev({ kind: 'sabotage', sab: key, by: p.id, dur: key === 'geumjul' ? C.GEUMJUL_S : key === 'fog' ? C.FOG_S : C.WISP_S });
+  }
+
+  // 금줄을 못 다시 걸었다: 호식총의 도구 하나가 제자리로 흩어지고(의식도 다시), 모두 드러난다
+  failGeumjul() {
+    this.sab.geumjul = null;
+    const placed = this.tools.filter(tl => tl.state === 'placed');
+    let tool = null;
+    if (placed.length) {
+      const tl = placed[Math.floor(this.rnd() * placed.length)];
+      tl.state = 'ground'; tl.by = null; tl.everPicked = true;
+      [tl.x, tl.y] = M.TOOLS[tl.i].spots[tl.spot];
+      this.stats.placed = Math.max(0, this.stats.placed - 1);
+      this.ritualOpen = false; this.ritual = 0;
+      for (const h of this.humans()) if (h.action && h.action.kind === 'ritual') h.action = null;
+      tool = tl.i;
+    }
+    this.revealUntil = Math.max(this.revealUntil, now() + C.GEUMJUL_FAIL_REVEAL_S * 1000);
+    this.ev({ kind: 'sabFailed', sab: 'geumjul', tool, dur: C.GEUMJUL_FAIL_REVEAL_S });
+    this.ev({ kind: 'sound', name: 'roar', gain: 0.8 });
+  }
+
+  updateSabotage(dt, t) {
+    const g = this.sab.geumjul;
+    if (g) {
+      const alive = this.aliveHumans().filter(h => h.hidden === null);
+      const held = M.GEUMJUL.map(sp => alive.some(h => h.action && h.action.kind === 'geumjul' && (h.action.id | 0) === sp.id));
+      const ok = alive.length >= 2 ? held.every(Boolean) : held.some(Boolean);
+      if (ok) g.prog += dt; else g.prog = Math.max(0, g.prog - dt * 0.5);
+      if (g.prog >= C.GEUMJUL_HOLD_S) {
+        this.sab.geumjul = null;
+        for (const h of this.humans()) if (h.action && h.action.kind === 'geumjul') { h.action = null; if (!h.bot) this.evTo(h.id, { kind: 'actionDone', what: 'geumjul' }); }
+        this.ev({ kind: 'sabResolved', sab: 'geumjul' });
+        this.sound('bell', M.GEUMJUL[0].x, M.GEUMJUL[0].y, 0.5);
+      } else if (t >= g.until) this.failGeumjul();
+    }
+    if (this.sab.fogUntil && t >= this.sab.fogUntil) { this.sab.fogUntil = 0; this.ev({ kind: 'sabResolved', sab: 'fog' }); }
+    if (this.sab.wisps.length && this.sab.wisps.every(w => w.gone || t >= w.until)) { this.sab.wisps = []; this.ev({ kind: 'sabResolved', sab: 'wisp' }); }
   }
 
   catchHuman(h, by) {
@@ -464,26 +524,17 @@ export class Match {
   useAbility(p, kind, tx, ty) {
     const t = now();
     const fail = (why) => { if (!p.bot) this.evTo(p.id, { kind: 'abilityFail', what: kind, why }); return false; };
-    if (kind === 'sabLamps' || kind === 'sabPlague') {
-      const key = kind === 'sabLamps' ? 'lamps' : 'plague';
+    if (kind.startsWith('sab')) {
+      const key = kind.slice(3).toLowerCase();
+      if (!C.SABOTAGES.includes(key)) return fail('none');
       if (this.ghostsAsleep) return fail('asleep');
       if (t < this.sab.readyAt) return fail('cooldown');
-      if (this.sab.used[key] >= C.SABOTAGE_USES) return fail('used');
-      if (this.sab[key]) return fail('active');
+      if (this.sab.used[key] >= C.SAB_USES[key]) return fail('used');
+      if (C.SABOTAGES.some(k => this.sabActive(k))) return fail('active');
       this.sab.used[key]++;
-      this.sab.readyAt = t + C.SABOTAGE_TEAM_COOLDOWN_S * 1000;
-      if (key === 'lamps') {
-        this.sab.lamps = true;
-        this.lamps = this.lamps.map(() => false);
-        this.sound('lampsOut', 0, 0, 0.6);
-      } else {
-        this.sab.plague = true;
-        this.sab.herbsHave = 0; this.sab.cure = 0;
-        const spots = shuffle(M.HERB_SPOTS.slice(), this.rnd).slice(0, C.PLAGUE_HERBS);
-        this.sab.herbs = spots.map(([x, y]) => ({ x, y, taken: false }));
-        for (const h of this.humans()) h.coughAt = t + (C.COUGH_MIN_S + this.rnd() * (C.COUGH_MAX_S - C.COUGH_MIN_S)) * 1000;
-      }
-      this.ev({ kind: 'sabotage', sab: key, by: p.id, herbs: key === 'plague' ? this.sab.herbs.map(h => [h.x, h.y]) : undefined });
+      const cd = process.env.GMG_SAB_CD_S !== undefined ? Number(process.env.GMG_SAB_CD_S) : C.SABOTAGE_TEAM_COOLDOWN_S;
+      this.sab.readyAt = t + cd * 1000;
+      this.startSabotage(p, key);
       return true;
     }
     const ab = p.ability;
@@ -636,7 +687,7 @@ export class Match {
         if (!p.bot) this.evTo(p.id, { kind: 'actionFail', what: p.action.kind, why: 'moved' });
         p.action = null; continue;
       }
-      if (p.action.kind === 'ritual' || p.action.kind === 'cure') continue;
+      if (p.action.kind === 'ritual' || p.action.kind === 'geumjul') continue;
       p.action.t += dt;
       if (p.action.t >= this.holdTime(p.action.kind)) this.completeAction(p);
     }
@@ -651,28 +702,8 @@ export class Match {
       if (this.ritual >= C.RITUAL_HOLD_S) return this.finish('human', 'ritual');
     }
 
-    // 역병
-    if (this.sab.plague) {
-      if (this.sab.herbsHave >= C.PLAGUE_HERBS) {
-        const need = Math.max(1, Math.min(C.CURE_MIN_PEOPLE, this.aliveHumans().length));
-        const on = this.aliveHumans().filter(h => h.action && h.action.kind === 'cure').length;
-        if (on >= need) this.sab.cure += dt;
-        else this.sab.cure = Math.max(0, this.sab.cure - dt * 0.5);
-        if (this.sab.cure >= C.CURE_HOLD_S) {
-          this.sab.plague = false; this.sab.cure = 0; this.sab.herbs = [];
-          for (const h of this.humans()) if (h.action && h.action.kind === 'cure') h.action = null;
-          this.ev({ kind: 'sabResolved', sab: 'plague' });
-        }
-      }
-      if (this.sab.plague) {
-        for (const h of this.aliveHumans()) {
-          if (t >= h.coughAt) {
-            this.sound('cough', h.x, h.y, 0.9);
-            h.coughAt = t + (C.COUGH_MIN_S + this.rnd() * (C.COUGH_MAX_S - C.COUGH_MIN_S)) * 1000;
-          }
-        }
-      }
-    }
+    // 사보타지
+    this.updateSabotage(dt, t);
 
     // 14번: 갇힌 사람이 창귀가 되는 규칙(기본 꺼짐)
     if (C.JAILED_TURN_GHOST_S > 0) {
@@ -702,6 +733,19 @@ export class Match {
     if (rem <= 0) return this.finish('ghost', 'dawn');
 
     this.tickMs = Number(process.hrtime.bigint() - t0) / 1e6;
+  }
+
+  sabSnap(t) {
+    const g = this.sab.geumjul;
+    const out = {};
+    if (g) {
+      const held = M.GEUMJUL.map(sp => this.aliveHumans().some(h => h.action && h.action.kind === 'geumjul' && (h.action.id | 0) === sp.id) ? 1 : 0);
+      out.gj = [Math.max(0, Math.round((g.until - t) / 100) / 10), Math.round((g.prog / C.GEUMJUL_HOLD_S) * 100) / 100, held[0], held[1]];
+    }
+    if (t < this.sab.fogUntil) out.fog = Math.round((this.sab.fogUntil - t) / 100) / 10;
+    const ws = this.sab.wisps.filter(w => !w.gone && t < w.until);
+    if (ws.length) out.wisp = this.sab.wisps.map((w, i) => [r2(w.x), r2(w.y), !w.gone && t < w.until ? 1 : 0, i]).filter(w => w[2]);
+    return out;
   }
 
   finish(winner, reason) {
@@ -754,13 +798,8 @@ export class Match {
       lamps: this.lamps.map(v => (v ? 1 : 0)),
       ritual: this.ritualOpen ? Math.round((this.ritual / C.RITUAL_HOLD_S) * 100) / 100 : -1,
       need: this.ritualNeed(),
-      sab: {
-        lamps: this.sab.lamps ? 1 : 0,
-        plague: this.sab.plague ? 1 : 0,
-        herbs: this.sab.herbs.map(h => [h.x, h.y, h.taken ? 1 : 0]),
-        have: this.sab.herbsHave,
-        cure: Math.round((this.sab.cure / C.CURE_HOLD_S) * 100) / 100,
-      },
+      // 사보타지 상태. gj: 금줄 [남은 초, 진행 0~1, 당산나무 붙잡음, 장승 붙잡음], fog: 안개 남은 초, wisp: 도깨비불 [[x,y,남음]]
+      sab: this.sabSnap(t),
       tick: Math.round(this.tickMs * 100) / 100,
       intro: this.inIntro ? Math.round((this.introUntil - t) / 100) / 10 : 0,
       wake: Math.max(0, Math.round((this.startedAt + this.ghostDelayS * 1000 - t) / 100) / 10),
@@ -770,17 +809,20 @@ export class Match {
       const m = { tp: me.tp };
       if (me.action) {
         const hold = this.holdTime(me.action.kind);
-        m.act = { k: me.action.kind, p: me.action.kind === 'ritual' ? this.ritual / C.RITUAL_HOLD_S : me.action.kind === 'cure' ? this.sab.cure / C.CURE_HOLD_S : me.action.t / hold };
+        m.act = { k: me.action.kind, p: me.action.kind === 'ritual' ? this.ritual / C.RITUAL_HOLD_S : me.action.kind === 'geumjul' ? (this.sab.geumjul ? this.sab.geumjul.prog / C.GEUMJUL_HOLD_S : 1) : me.action.t / hold };
       }
       if (me.hidden !== null) m.hid = me.hidden;
       if (me.role === 'ghost') {
         if (me.ability) m.ab = { k: me.ability.kind, cd: Math.max(0, (me.ability.readyAt - t) / 1000), u: me.ability.uses === Infinity ? -1 : me.ability.uses };
-        m.sab = { cd: Math.max(0, (this.sab.readyAt - t) / 1000), lamps: C.SABOTAGE_USES - this.sab.used.lamps, plague: C.SABOTAGE_USES - this.sab.used.plague };
+        m.sab = { cd: Math.max(0, (this.sab.readyAt - t) / 1000) };
+        for (const k of C.SABOTAGES) m.sab[k] = C.SAB_USES[k] - this.sab.used[k];
         m.left = this.aliveHumans().length;
         if (t < me.slowUntil) { m.slow = Math.round((me.slowUntil - t) / 100) / 10; m.stun = Math.max(0, Math.round((me.stunUntil - t) / 100) / 10); }
-        if (t < this.revealUntil) {
-          m.reveal = this.aliveHumans().map(h => [r2(h.x), r2(h.y)]);
-        }
+        // 드러난 사람: 포효·금줄 실패(모두), 도깨비불에 걸린 사람, 안개 속 웅크리지 않은 사람의 등불
+        const fog = t < this.sab.fogUntil;
+        const rv = this.aliveHumans().filter(h => t < this.revealUntil || t < h.markUntil ||
+          (fog && h.hidden === null && !h.crouch && dist(h.x, h.y, me.x, me.y) < C.FOG_DOT_GHOST));
+        if (rv.length) m.reveal = rv.map(h => [r2(h.x), r2(h.y)]);
       } else {
         m.sig = Math.max(0, (me.signalReadyAt - t) / 1000);
         m.st = Math.round(me.stamina * 100) / 100;

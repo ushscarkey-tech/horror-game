@@ -49,7 +49,6 @@ export const CONFIG = {
   STONE_STUN_S: 0.9,
   STONE_SLOW_S: 4,
   STONE_SLOW_MUL: 0.5,
-  PLAGUE_SPEED_MUL: 0.75,
   PLAYER_RADIUS: 0.35,
   EYE_HEIGHT: 1.6,
   EYE_HEIGHT_HIDDEN: 0.4,
@@ -91,10 +90,6 @@ export const CONFIG = {
 
   // ---- 등불 ----
   LANTERN_RADIUS: 10,
-  LANTERN_RADIUS_DARK: 6,      // 등불 끄기 사보타지 중
-  LAMP_RADIUS: 2,
-  LAMP_HOLD_S: 1.5,
-  LAMPS_TO_RESOLVE: 5,
   LANTERN_DOT_HUMAN: 20,       // 다른 사람 등불 점이 보이는 거리(사람 시점)
   LANTERN_DOT_GHOST: 25,       // (창귀 시점)
   GHOST_VISIBLE_NEAR: 8,       // 사람에게 창귀가 어슴푸레 보이는 거리
@@ -111,19 +106,26 @@ export const CONFIG = {
   ROAR_USES: 2,
   ROAR_REVEAL_S: 5,
 
-  // ---- 사보타지(F, G) ----
-  SABOTAGE_TEAM_COOLDOWN_S: 60,
-  SABOTAGE_USES: 1,            // 14번: 각각 한 판 몇 회
-  SABOTAGE_ANY_GHOST: true,    // 14번: 창귀 아무나 발동
-  SAB_WARN_S: 3,
-  PLAGUE_HERBS: 3,
-  HERB_RADIUS: 2,
-  HERB_HOLD_S: 1,
-  CURE_RADIUS: 4,
-  CURE_HOLD_S: 4,
-  CURE_MIN_PEOPLE: 2,
-  COUGH_MIN_S: 3,
-  COUGH_MAX_S: 6,
+  // ---- 사보타지(F, G, V): 창귀 팀이 같이 쓰는 방해 ----
+  // 금줄 끊기(F): 당산나무와 마을 어귀 장승의 금줄이 끊긴다. 제한 시간 안에 두 곳을 '동시에' 붙잡아 다시 걸어야 한다
+  //   (살아 있는 사람이 1명이면 한 곳만). 못 막으면 호식총에 놓인 도구 하나가 흩어지고 모든 사람이 창귀에게 드러난다.
+  // 그믐 안개(G): 짙은 안개. 사람은 등불이 줄고 지도가 막히며, 창귀는 웅크리지 않은 사람의 등불을 멀리서도 본다.
+  // 도깨비불(V): 진짜 도구와 똑같이 빛나는 가짜 도구가 생긴다. 주우려 하면 터지면서 그 사람이 한동안 드러난다.
+  SABOTAGES: ['geumjul', 'fog', 'wisp'],
+  SAB_USES: { geumjul: 1, fog: 2, wisp: 2 },
+  SABOTAGE_TEAM_COOLDOWN_S: 70,
+  SAB_WARN_S: 4,
+  GEUMJUL_S: 45,
+  GEUMJUL_HOLD_S: 3,
+  GEUMJUL_RADIUS: 2.5,
+  GEUMJUL_FAIL_REVEAL_S: 6,
+  FOG_S: 35,
+  FOG_LANTERN_RADIUS: 4.5,
+  FOG_DOT_GHOST: 45,
+  WISP_S: 60,
+  WISP_COUNT: 3,
+  WISP_REVEAL_S: 8,
+  WISP_TELL_DIST: 2.5,         // 이 안까지 다가가면 가짜 빛이 푸르게 흔들린다
 
   // ---- 벽 통과 ----
   PHASE_WINDOW_S: 10,

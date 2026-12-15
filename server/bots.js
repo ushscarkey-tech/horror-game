@@ -111,6 +111,11 @@ export function updateBot(match, p, dt) {
     tx = b.investigate.x; ty = b.investigate.y;
   } else if (b.investigate && t < b.investigate.until && dist(p.x, p.y, b.investigate.x, b.investigate.y) > 1.5) {
     tx = b.investigate.x; ty = b.investigate.y;
+  } else if (match.sab.geumjul) {
+    // 금줄이 끊긴 동안: 가까운 금줄 자리에서 기다린다(사람이 고치러 온다)
+    const g = M.GEUMJUL.reduce((a, c) => (dist(p.x, p.y, c.x, c.y) < dist(p.x, p.y, a.x, a.y) ? c : a));
+    const a = (p.id.length * 1.7) % (Math.PI * 2);
+    tx = g.x + Math.cos(a) * 4; ty = g.y + Math.sin(a) * 4;
   } else {
     b.investigate = null;
     if (!b.wander || dist(p.x, p.y, b.wander.x, b.wander.y) < 1.2) {
@@ -156,9 +161,10 @@ export function updateBot(match, p, dt) {
     b.nextAbility = t + C.BOT_ABILITY_EVERY_S * 1000;
     const opts = [];
     if (p.ability && t >= p.ability.readyAt && p.ability.uses > 0) opts.push(p.ability.kind);
-    if (t >= match.sab.readyAt) {
-      if (match.sab.used.lamps < C.SABOTAGE_USES && !match.sab.lamps) opts.push('sabLamps');
-      if (match.sab.used.plague < C.SABOTAGE_USES && !match.sab.plague) opts.push('sabPlague');
+    // 사보타지는 어느 것도 걸려 있지 않을 때만. 금줄은 도구가 호식총에 놓였을 때 더 자주 고른다
+    if (t >= match.sab.readyAt && !C.SABOTAGES.some(k => match.sabActive(k))) {
+      for (const k of C.SABOTAGES) if (match.sab.used[k] < C.SAB_USES[k]) opts.push('sab' + k[0].toUpperCase() + k.slice(1));
+      if (opts.includes('sabGeumjul') && match.tools.some(tl => tl.state === 'placed')) opts.push('sabGeumjul', 'sabGeumjul');
     }
     if (opts.length) {
       const k = opts[Math.floor(match.rnd() * opts.length)];

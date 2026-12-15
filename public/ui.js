@@ -92,7 +92,7 @@ export const ui = {
     if (!me) return;
     const el = $('ghostHud');
     const ab = me.ab;
-    const sab = me.sab || { cd: 0, lamps: 0, plague: 0 };
+    const sab = me.sab || { cd: 0 };
     const line = (key, name, cd, uses, infinite) => {
       const off = cd > 0 || (!infinite && uses <= 0);
       const state = cd > 0 ? Math.ceil(cd) + 's' : (!infinite && uses <= 0) ? t('used') : t('ready');
@@ -101,8 +101,9 @@ export const ui = {
     };
     let h = `<div class="left">${escapeHtml(t('humansLeft', { n: me.left ?? '-' }))}</div>`;
     if (ab) h += line('Q', t('ability_' + ab.k), ab.cd, ab.u, ab.u === -1);
-    h += line('F', t('sabotage_lamps'), sab.cd, sab.lamps, false);
-    h += line('G', t('sabotage_plague'), sab.cd, sab.plague, false);
+    h += line('F', t('sabotage_geumjul'), sab.cd, sab.geumjul ?? 0, false);
+    h += line('G', t('sabotage_fog'), sab.cd, sab.fog ?? 0, false);
+    h += line('V', t('sabotage_wisp'), sab.cd, sab.wisp ?? 0, false);
     el.innerHTML = h;
   },
   // 창귀가 가까울 때 화면 가장자리 어둠(0~1)

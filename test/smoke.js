@@ -272,27 +272,22 @@ async function main() {
   G2.send({ t: 'ability', kind: 'lure', x: G2.x, y: G2.y });
   const lf = await G2.wait(m => m.t === 'event' && m.kind === 'abilityFail', 2000, 'lure cd');
   check(lf.why === 'cooldown', '홀림 쿨타임');
-  G2.send({ t: 'ability', kind: 'sabLamps' });
-  const sl = await hs[0].wait(m => m.t === 'event' && m.kind === 'sabotage', 2000, 'sabLamps');
+  G2.send({ t: 'ability', kind: 'sabGeumjul' });
+  const sj = await hs[0].wait(m => m.t === 'event' && m.kind === 'sabotage', 2000, 'sabGeumjul');
   await sleep(120);
-  check(sl.sab === 'lamps' && hs[0].snap.lamps.every(v => v === 0) && hs[0].snap.sab.lamps === 1, '등불 끄기: 마을 등불 8곳 꺼짐');
-  G2.send({ t: 'ability', kind: 'sabPlague' });
+  check(sj.sab === 'geumjul' && Array.isArray(hs[0].snap.sab.gj) && hs[0].snap.sab.gj[0] > 40, '금줄 끊기: 제한 시간과 함께 시작');
+  G2.send({ t: 'ability', kind: 'sabFog' });
   const pf = await G2.wait(m => m.t === 'event' && m.kind === 'abilityFail', 2000, 'team cd');
-  check(pf.why === 'cooldown', '사보타지 팀 공유 쿨타임 60초');
-  // 등불 5곳 다시 켜기: 가까운 등불부터
-  const lampOrder = M.LAMPS.map((l, i) => i);
-  const relit = [];
-  await Promise.all(hs.map(async (h, k) => {
-    const mine = lampOrder.filter(i => i % 3 === k);
-    for (const i of mine) {
-      if (relit.length >= 5) break;
-      await h.moveTo(M.LAMPS[i][0], M.LAMPS[i][1] + 1.2, C.SPEED_RUN, 0.2);
-      await h.hold('lamp', i, 1700);
-      relit.push(i);
-    }
-  }));
-  await sleep(150);
-  check(hs[0].snap.sab.lamps === 0 && hs[0].snap.lamps.every(v => v === 1), '등불 5곳을 다시 켜면 등불 끄기가 풀림');
+  check(pf.why === 'cooldown', '사보타지 팀 공유 쿨타임');
+  // 두 사람이 당산나무와 장승 금줄을 동시에 붙잡는다
+  await Promise.all([0, 1].map(k => hs[k].moveTo(M.GEUMJUL[k].x, M.GEUMJUL[k].y, C.SPEED_RUN, 0.4)));
+  const solo = hs[0].hold('geumjul', 0, 1500);
+  await solo; await sleep(100);
+  check(hs[0].snap.sab.gj && hs[0].snap.sab.gj[1] === 0, '금줄: 한 곳만 붙잡으면 진행이 안 됨');
+  await Promise.all([0, 1].map(k => hs[k].hold('geumjul', k, 3600)));
+  const gr = await hs[2].wait(m => m.t === 'event' && m.kind === 'sabResolved' && m.sab === 'geumjul', 3000, 'geumjul resolved');
+  await sleep(120);
+  check(!!gr && !hs[2].snap.sab.gj, '금줄: 두 곳을 동시에 붙잡으면 풀림');
   const tl = A.start.tools;
   log('2판: 사람 3명이 도구 5종을 모음');
   // 도구를 사람에게 나눠 준다

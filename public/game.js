@@ -12,6 +12,7 @@ import { setVar } from './i18n.js';
 import { ui } from './ui.js';
 import { t } from './i18n.js';
 
+const FOG_GREY = new THREE.Color(0x3a3f47);
 const TAU = Math.PI * 2;
 const lerp = (a, b, k) => a + (b - a) * k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -120,7 +121,8 @@ export class Game {
     this.hemi = W.hemi;
     this.lamps = W.lamps;
     this.toolObjs = W.toolObjs;
-    this.herbObjs = W.herbObjs;
+    this.wispObjs = W.wispObjs;
+    this.geumjulObjs = W.geumjulObjs;
     this.ritualRing = W.ritualRing;
     this.groundPlane = W.groundPlane;
     this.treeCount = W.treeCount;
@@ -259,8 +261,9 @@ export class Game {
       if (code === 'KeyM') { this.minimap.toggleBig(); return; }
       if (code === 'KeyE') this.pressE();
       else if (code === 'KeyQ' && !H) this.useAbility(this.me.ability);
-      else if (code === 'KeyF' && !H) this.useAbility('sabLamps');
-      else if (code === 'KeyG' && !H) this.useAbility('sabPlague');
+      else if (code === 'KeyF' && !H) this.useAbility('sabGeumjul');
+      else if (code === 'KeyG' && !H) this.useAbility('sabFog');
+      else if (code === 'KeyV' && !H) this.useAbility('sabWisp');
       else if (code === 'KeyR' && H && this.me.jailed) this.net.send({ t: 'interact', kind: 'signal', phase: 'start' });
       else if (code === 'Tab' && H && this.me.jailed) this.cycleSpectate();
       else if (H && /^Digit[1-5]$/.test(code) && !this.me.jailed) this.sendPing(C.PING_KINDS[+code.slice(5) - 1]);
@@ -550,13 +553,10 @@ export class Game {
       for (const c of this.candMarks) c.visible = false;
       this.onIntroEnd && this.onIntroEnd();
     }
-    this.herbObjs.forEach(h => (h.visible = false));
-    if (s.sab.plague) {
-      s.sab.herbs.forEach(([x, y, taken]) => {
-        const i = M.HERB_SPOTS.findIndex(([hx, hy]) => hx === x && hy === y);
-        if (i >= 0 && !taken) { this.herbObjs[i].visible = true; this.herbObjs[i].position.set(x, 0, y); }
-      });
-    }
+    // 도깨비불(가짜 도구)과 금줄 자리
+    this.wispObjs.forEach(w => (w.visible = false));
+    (s.sab.wisp || []).forEach(([x, y, , i]) => { const w = this.wispObjs[i]; if (w) { w.visible = true; w.position.set(x, 0, y); } });
+    this.geumjulObjs.forEach((g, i) => { g.visible = !!s.sab.gj; if (s.sab.gj) g.userData.held = !!s.sab.gj[2 + i]; });
   }
 
   convertRemote(r, role) {
@@ -614,15 +614,19 @@ export class Game {
       case 'sabotage':
         if (H) this.hints.trigger('sab_' + m.sab);
         ui.toast(t('sab_' + m.sab), { warn: true, dur: C.SAB_WARN_S });
-        if (m.sab === 'plague' && H && m.herbs) {
-          for (const [x, y] of m.herbs) this.addMarker(x, y, '✚', '#9adf7a', C.SAB_WARN_S, 1.0);
-        }
+        if (m.sab === 'geumjul') for (const sp of M.GEUMJUL) this.addMarker(sp.x, sp.y, '⛩ ' + t('sabotage_geumjul'), '#ff9a7a', C.SAB_WARN_S + 2, 2.2, true);
         break;
       case 'sabResolved':
         ui.toast(t('sabResolved_' + m.sab), { dur: 3 });
         break;
-      case 'herb':
-        ui.toast(t('herbGot', { n: m.have }), { dur: 2 });
+      case 'sabFailed':
+        ui.toast(t('sabFailed_' + m.sab), { warn: true, dur: 4.5 });
+        if (H) ui.dim(0.4, 700);
+        break;
+      case 'wispBurst':
+        if (m.id === this.me.id) { ui.toast(t('wispBurst'), { warn: true, dur: 3 }); ui.dim(0.5, 500); }
+        else ui.toast(t('wispBurstOther', { name: name(m.id) }), { dur: 3 });
+        this.addMarker(m.x, m.y, '🔥', '#6fa8ff', 2.5, 1.0);
         break;
       case 'clue':
         ui.show('clueBox');
@@ -979,7 +983,6 @@ export class Game {
     if (run) me.crouch = false;
     if (me.jailed || !H) me.crouch = false;
     let speed = H ? (run ? C.SPEED_RUN : me.crouch ? C.SPEED_CROUCH : C.SPEED_WALK) : C.SPEED_GHOST;
-    if (H && this.snap && this.snap.sab.plague && !me.jailed) speed *= C.PLAGUE_SPEED_MUL;
     // 돌에 맞은 창귀: 잠깐 멈칫, 그 뒤 한동안 느리게
     if (!H && now < (me.stunUntil || 0)) speed = 0;
     else if (!H && now < (me.slowUntil || 0)) speed *= C.STONE_SLOW_MUL;
@@ -1049,15 +1052,13 @@ export class Game {
     if (rescueCave) f = { kind: 'rescue', id: rescueCave.id };
     else if (s.ritual >= 0 && dShrine <= C.RITUAL_RADIUS) f = { kind: 'ritual', id: 0 };
     else if (carrying && dShrine <= C.PLACE_RADIUS) f = { kind: 'place', id: 0 };
+    if (!f && s.sab.gj) for (const sp of M.GEUMJUL) if (d(sp.x, sp.y) <= C.GEUMJUL_RADIUS) f = { kind: 'geumjul', id: sp.id };
     if (!f) {
+      // 도깨비불(가짜 도구)도 진짜처럼 '줍기'로 보인다
       let best = C.PICKUP_RADIUS;
       s.tools.forEach((tl, i) => { if (tl.s === 0) { const dd = d(tl.x, tl.y); if (dd <= best) { best = dd; f = { kind: 'pickup', id: i }; } } });
+      (s.sab.wisp || []).forEach(([x, y, , i]) => { const dd = d(x, y); if (dd <= best) { best = dd; f = { kind: 'pickup', id: 100 + i }; } });
     }
-    if (!f && s.sab.plague) {
-      s.sab.herbs.forEach(([x, y, taken], i) => { if (!taken && d(x, y) <= C.HERB_RADIUS) f = { kind: 'herb', id: i }; });
-      if (!f && s.sab.have >= C.PLAGUE_HERBS && d(M.WELL.x, M.WELL.y) <= C.CURE_RADIUS) f = { kind: 'cure', id: 0 };
-    }
-    if (!f) s.lamps.forEach((v, i) => { if (!v && d(M.LAMPS[i][0], M.LAMPS[i][1]) <= C.LAMP_RADIUS) f = { kind: 'lamp', id: i }; });
     if (!f && d(M.CLUE.x, M.CLUE.y) <= C.CLUE_RADIUS) f = { kind: 'clue', id: 0 };
     if (!f) {
       let best = C.HIDE_RADIUS;
@@ -1129,7 +1130,7 @@ export class Game {
         if (viewerGhost) target = 0.55;
         else {
           let litBy = d < C.GHOST_VISIBLE_NEAR;
-          const lr = (this.snap && this.snap.sab.lamps ? C.LANTERN_RADIUS_DARK : C.LANTERN_RADIUS) * 0.7;
+          const lr = (this.snap && this.snap.sab.fog ? C.FOG_LANTERN_RADIUS : C.LANTERN_RADIUS) * 0.7;
           for (const [lx, ly] of lit) if (Math.hypot(lx - r.x, ly - r.y) < lr) { litBy = true; break; }
           for (const L of this.lamps) if (L.on && Math.hypot(L.g.position.x - r.x, L.g.position.z - r.y) < 6) { litBy = true; break; }
           target = litBy ? (d < 4 ? 0.88 : d < C.GHOST_VISIBLE_NEAR ? 0.75 : 0.5) : 0;
@@ -1168,8 +1169,8 @@ export class Game {
     const cine = this.introActive || !!this.outro;
     this.cineLight = lerp(this.cineLight ?? (cine ? 1 : 0), cine ? 1 : 0, 1 - Math.exp(-dt * 1.5));
     const cl = this.cineLight;
-    // 등불 끄기 방해가 걸리면 달빛도 줄어 더 어두워진다
-    const lampsOut = !!(s && s.sab && s.sab.lamps);
+    // 그믐 안개가 끼면 달빛도 줄고 안개가 아주 짙어진다(사람 화면)
+    const lampsOut = !!(s && s.sab && s.sab.fog) && H;
     this.world.setCinemaLight(cl, lampsOut ? 1.2 : this.world.playMoon);
     this.renderer.toneMappingExposure = 2.05 + 0.05 * cl;
     let fogT;
@@ -1178,7 +1179,7 @@ export class Game {
       fogT = 0.008;
     } else if (H) {
       this.world.setAmbient('play', (lampsOut ? 2.8 : 4.0) + 0.3 * k);
-      fogT = (lampsOut ? 0.018 : 0.009) - 0.002 * k;
+      fogT = (lampsOut ? 0.05 : 0.009) - 0.002 * k;
     } else {
       // 창귀 시야: 조금 더 멀리, 푸르게
       this.world.setAmbient('ghost', 4.0 + 0.3 * k);
@@ -1187,12 +1188,15 @@ export class Game {
     // 안개 짙기는 몇 초에 걸쳐 바뀐다(등불 끄기, 새벽 등으로 갑자기 바뀌지 않게)
     const fg = this.scene.fog;
     fg.density += (fogT - fg.density) * (1 - Math.exp(-dt * (cl > 0.5 ? 3 : 0.8)));
+    // 그믐 안개: 안개 빛을 잿빛으로(밤하늘색 대신)
+    this.fogTint = lerp(this.fogTint || 0, lampsOut ? 1 : 0, 1 - Math.exp(-dt * 0.8));
+    if (this.fogTint > 0.01) fg.color.lerp(FOG_GREY, 0.55 * this.fogTint);
 
     // 내 등불
-    const dark = s && s.sab.lamps;
+    const dark = !!(s && s.sab.fog);
     const spect = this.spectateId && this.remotes.get(this.spectateId);
     const lanternOn = ((H && !me.jailed && me.hidden === null) || !!spect) && !this.introActive && !this.outro;
-    this.lantern.distance = dark ? C.LANTERN_RADIUS_DARK : C.LANTERN_RADIUS;
+    this.lantern.distance = dark ? C.FOG_LANTERN_RADIUS : C.LANTERN_RADIUS;
     let inten = 0;
     if (lanternOn) {
       const tt = now / 1000;
@@ -1250,10 +1254,22 @@ export class Game {
       const d = Math.hypot(g.position.x - cam.x, g.position.z - cam.z);
       g.userData.glow.material.opacity = tl.s === 2 ? 0.35 : clamp((C.TOOL_GLOW_DIST - d) / 2, 0, 1) * 0.55;
     });
-    for (const h of this.herbObjs) {
-      if (!h.visible) continue;
-      const d = Math.hypot(h.position.x - cam.x, h.position.z - cam.z);
-      h.userData.glow.material.opacity = clamp((8 - d) / 3, 0, 1) * 0.5;
+    // 도깨비불: 멀리서는 진짜 도구와 똑같이 빛나고, 가까이 가면 푸르게 흔들린다
+    for (const w of this.wispObjs) {
+      if (!w.visible) continue;
+      const d = Math.hypot(w.position.x - cam.x, w.position.z - cam.z);
+      const near = H && d < C.WISP_TELL_DIST;
+      const fl = 0.5 + 0.5 * Math.sin(now / 90 + w.position.x);
+      w.userData.glow.material.opacity = clamp((C.TOOL_GLOW_DIST - d) / 2, 0, 1) * 0.55 * (near ? 0.4 : 1);
+      w.userData.blue.material.opacity = near ? 0.35 + 0.4 * fl : 0;
+      w.position.y = near ? 0.04 * fl : 0;
+    }
+    // 금줄 자리: 붙잡고 있는 곳은 밝게, 빈 곳은 깜빡인다
+    for (const g of this.geumjulObjs) {
+      if (!g.visible) continue;
+      const pulse = 0.5 + 0.5 * Math.sin(now / 180);
+      g.userData.ring.material.opacity = g.userData.held ? 0.85 : 0.25 + 0.4 * pulse;
+      g.userData.glow.material.opacity = g.userData.held ? 0.9 : 0.3 + 0.4 * pulse;
     }
     // 의식 진행
     const rp = s && s.ritual >= 0 ? s.ritual : -1;
@@ -1385,7 +1401,8 @@ export class Game {
     const f = this.focus;
     if (!f) { ui.setPrompt(null); return; }
     const instant = f.kind === 'hide' || f.kind === 'clue';
-    const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + M.TOOLS[f.id].key) }) : t('act_' + f.kind);
+    const toolKey = f.id >= 100 ? M.TOOLS[((f.id - 100) * 2 + 1) % M.TOOLS.length].key : f.kind === 'pickup' ? M.TOOLS[f.id].key : '';
+    const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + toolKey) }) : t('act_' + f.kind);
     const sfx = this.touch ? '_touch' : '';
     ui.setPrompt(txt, instant ? t('pressE' + sfx) : t('holdE' + sfx));
   }
@@ -1415,7 +1432,7 @@ export class Game {
     if (s) {
       s.lamps.forEach((v, i) => dot(M.LAMPS[i][0], M.LAMPS[i][1], 3, v ? '#ffb050' : '#553'));
       s.tools.forEach(tl => { if (tl.s !== 1) dot(tl.x, tl.y, 4, tl.s === 2 ? '#fff' : '#ff8'); });
-      s.sab.herbs.forEach(([x, y, tk]) => { if (!tk) dot(x, y, 3, '#8f8'); });
+      (s.sab.wisp || []).forEach(([x, y]) => dot(x, y, 4, '#8af'));
     }
     dot(M.SHRINE.x, M.SHRINE.y, 4, '#c9a');
     for (const c of M.CAVES) dot(c.x, c.y, 4, '#a55');
