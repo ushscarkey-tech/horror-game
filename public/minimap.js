@@ -146,16 +146,11 @@ export class Minimap {
     if (carrying) return { text: t('obj_carry', { n: carrying }), x: M.SHRINE.x, y: M.SHRINE.y };
     if ((g.fear || 0) > 0.55) return { text: t('obj_danger') };
     if (anyJailed) return { text: t('obj_rescue'), x: jailCave.exit.x, y: jailCave.exit.y };
-    if (s.sab.plague) {
-      if (s.sab.have >= C.PLAGUE_HERBS) return { text: t('obj_cure'), x: M.WELL.x, y: M.WELL.y };
-      let best = null, bd = Infinity;
-      s.sab.herbs.forEach(([x, y, taken]) => { if (!taken && d(x, y) < bd) { bd = d(x, y); best = [x, y]; } });
-      if (best) return { text: t('obj_herb', { n: s.sab.have }), x: best[0], y: best[1] };
-    }
-    if (s.sab.lamps) {
-      let best = null, bd = Infinity;
-      s.lamps.forEach((v, i) => { const [x, y] = M.LAMPS[i]; if (!v && d(x, y) < bd) { bd = d(x, y); best = [x, y]; } });
-      if (best) return { text: t('obj_lamps', { n: s.lamps.filter(Boolean).length }), x: best[0], y: best[1] };
+    if (s.sab.gj) {
+      // 금줄: 아무도 안 붙잡은 곳 중 가까운 곳
+      const free = M.GEUMJUL.filter((sp, i) => !s.sab.gj[2 + i]);
+      const sp = (free.length ? free : M.GEUMJUL).reduce((a, b) => (d(a.x, a.y) < d(b.x, b.y) ? a : b));
+      return { text: t('obj_geumjul', { s: Math.ceil(s.sab.gj[0]) }), x: sp.x, y: sp.y };
     }
     // 물건 찾기: 기억한 물건 중 가장 가까운 것, 없으면 아직 안 가 본 후보지 중 가장 가까운 곳
     let best = null, bd = Infinity;
@@ -206,6 +201,13 @@ export class Minimap {
     const H = me.role === 'human';
     const dot = (x, y, r, c, stroke) => { ctx.beginPath(); ctx.arc(x * k, y * k, r, 0, 7); ctx.fillStyle = c; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); } };
     const fs = big ? 1.6 : 1.5;
+    // 그믐 안개: 사람은 지도를 못 본다
+    if (H && s.sab.fog) {
+      ctx.clearRect(0, 0, W, W); ctx.fillStyle = 'rgb(150,155,165)'; ctx.fillRect(0, 0, W, W);
+      ctx.fillStyle = '#2a2d33'; ctx.font = `700 ${Math.round(12 * fs)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(t('map_fog', { s: Math.ceil(s.sab.fog) }), W / 2, W / 2);
+      return;
+    }
     // 등불
     s.lamps.forEach((v, i) => dot(M.LAMPS[i][0], M.LAMPS[i][1], 2.5 * fs, v ? '#ffb050' : '#4a4030'));
     // 물건 후보지(사람만, 아직 안 가 본 곳)
@@ -225,9 +227,9 @@ export class Minimap {
         dot(p.x, p.y, 6 * fs, 'rgba(255,170,70,.9)');
         ctx.fillStyle = '#1a1006'; ctx.fillText(TOOL_ICON[M.TOOLS[i].key], p.x * k, p.y * k + 0.5);
       }
-      // 약초
-      if (s.sab.plague) s.sab.herbs.forEach(([x, y, tk]) => { if (!tk) dot(x, y, 3 * fs, '#8fe07a'); });
     }
+    // 금줄 자리
+    if (s.sab.gj) M.GEUMJUL.forEach((sp, i) => dot(sp.x, sp.y, 5 * fs, s.sab.gj[2 + i] ? '#ffd070' : '#ff6a4a', '#000'));
     // 호식총에 놓인 수
     const placed = s.tools.filter(tl => tl.s === 2).length;
     ctx.font = `700 ${Math.round(10 * fs)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';

@@ -796,22 +796,6 @@ export function makeToolModel(key) {
   return grp;
 }
 
-export function makeHerbModel() {
-  const grp = new THREE.Group();
-  const mat = lambert(0x6aa852, { emissive: 0x16300e, side: THREE.DoubleSide });
-  for (let i = 0; i < 6; i++) {
-    const leaf = new THREE.Mesh(new THREE.PlaneGeometry(0.1, 0.38), mat);
-    leaf.position.set(Math.cos(i * 1.05) * 0.05, 0.18, Math.sin(i * 1.05) * 0.05);
-    leaf.rotation.set(Math.sin(i) * 0.5, i * 1.05, Math.cos(i) * 0.4);
-    grp.add(leaf);
-  }
-  const glow = glowSprite(0x9adf7a, 1.4);
-  glow.position.y = 0.3; glow.material.opacity = 0;
-  grp.add(glow);
-  grp.userData = { glow };
-  return grp;
-}
-
 // 마을 등불: 나무 기둥에 매단 종이 등롱
 export function makeLampModel() {
   const grp = new THREE.Group();

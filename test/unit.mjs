@@ -51,5 +51,37 @@ const mk = (n) => {
   res.action = { kind: 'rescue', start: T, t: 0 }; m.completeAction(res);
   check(!hs[1].jailed && hs[0].jailed, '그 굴 사람만 풀려남');
 }
+{ // 사보타지: 금줄 실패, 안개, 도깨비불
+  const { m, evs } = mk(4); T += 20000;
+  const g = m.ghosts()[0]; const hs = m.humans();
+  for (const tl of m.tools.slice(0, 2)) { tl.state = 'placed'; tl.x = M.SHRINE.x; tl.y = M.SHRINE.y; }
+  check(m.useAbility(g, 'sabGeumjul'), '금줄 끊기 발동');
+  check(!m.useAbility(g, 'sabFog'), '다른 사보타지는 쿨타임');
+  hs[0].x = M.GEUMJUL[0].x; hs[0].y = M.GEUMJUL[0].y;
+  m.onInteract(hs[0].id, { kind: 'geumjul', id: 0, phase: 'start' });
+  for (let i = 0; i < 20 * 10; i++) { T += 50; m.tick(0.05); }
+  check(!!m.sab.geumjul && m.sab.geumjul.prog === 0, '금줄: 2명 이상 살아 있으면 한 곳만 붙잡아서는 안 풀림');
+  T = m.sab.geumjul.until + 10; m.tick(0.05);
+  check(evs.some(e => e.kind === 'sabFailed') && m.tools.filter(t => t.state === 'placed').length === 1, '금줄 실패: 놓인 도구 하나가 흩어짐');
+  const snapG = m.snapshotFor(g.id);
+  check(snapG.me.reveal && snapG.me.reveal.length === hs.length, '금줄 실패: 모든 사람이 창귀에게 드러남');
+  T += 80000;
+  check(m.useAbility(g, 'sabFog'), '안개 발동');
+  hs.forEach((h, i) => { h.x = g.x + 10 + i; h.y = g.y; h.crouch = i === 0; });
+  const sf = m.snapshotFor(g.id);
+  check(sf.sab.fog > 30 && sf.me.reveal.length === hs.length - 1, '안개: 웅크리지 않은 사람만 창귀에게 보임');
+  T += 36000; m.tick(0.05);
+  check(!m.snapshotFor(g.id).sab.fog && evs.some(e => e.kind === 'sabResolved' && e.sab === 'fog'), '안개는 시간이 지나면 걷힘');
+  T += 80000;
+  check(m.useAbility(g, 'sabWisp'), '도깨비불 발동');
+  const ws = m.snapshotFor(hs[1].id).sab.wisp;
+  check(ws && ws.length === C.WISP_COUNT, '도깨비불: 가짜 도구 3개');
+  const h = hs[1]; h.x = ws[0][0]; h.y = ws[0][1];
+  m.onInteract(h.id, { kind: 'pickup', id: 100 + ws[0][3], phase: 'start' });
+  for (let i = 0; i < 40; i++) { T += 50; m.tick(0.05); }
+  check(evs.some(e => e.kind === 'wispBurst' && e.id === h.id) && h.carry.length === 0, '도깨비불을 주우면 터지고 도구는 안 생김');
+  check((m.snapshotFor(g.id).me.reveal || []).length >= 1, '도깨비불에 걸린 사람은 드러남');
+  for (const sp of M.GEUMJUL) check(M.resolveMove(sp.x, sp.y, C.PLAYER_RADIUS, m.col, false).every((v, i) => Math.abs(v - [sp.x, sp.y][i]) < 0.01), `금줄 자리 ${sp.kind}는 걸어 들어갈 수 있음`);
+}
 console.log(fails ? `실패 ${fails}` : '단위 시험 통과');
 process.exit(fails ? 1 : 0);

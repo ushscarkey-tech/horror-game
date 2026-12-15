@@ -1,6 +1,7 @@
 // 그믐골 마을을 장면에 세운다. 게임 화면과 타이틀 배경이 같이 쓴다.
 import * as THREE from 'three';
 import * as M from '/shared/map.js';
+import { CONFIG as C } from '/shared/config.js';
 import * as A from './assets.js';
 import * as TX from './textures.js';
 
@@ -449,11 +450,22 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     L.g.userData.glow.visible = on;
   };
 
-  // ---------------------------------------------------------------- 도구, 약초
+  // ---------------------------------------------------------------- 도구, 도깨비불(가짜 도구)
   L('tool_model');
   W.toolObjs = M.TOOLS.map((tool) => { const g = A.makeToolModel(tool.key); g.visible = false; S.add(g); return g; });
-  L('herb_model');
-  W.herbObjs = M.HERB_SPOTS.map(() => { const g = A.makeHerbModel(); g.visible = false; S.add(g); return g; });
+  W.wispObjs = Array.from({ length: C.WISP_COUNT }, (_, i) => {
+    const g = A.makeToolModel(M.TOOLS[(i * 2 + 1) % M.TOOLS.length].key);
+    const blue = A.glowSprite(0x6fa8ff, 1.2); blue.position.y = 0.35; blue.material.opacity = 0; g.add(blue);
+    g.userData.blue = blue; g.visible = false; S.add(g); return g;
+  });
+  // 금줄 자리 표시(끊긴 동안만)
+  W.geumjulObjs = M.GEUMJUL.map(sp => {
+    const g = new THREE.Group();
+    const ring = new THREE.Mesh(new THREE.RingGeometry(C.GEUMJUL_RADIUS - 0.15, C.GEUMJUL_RADIUS, 40), new THREE.MeshBasicMaterial({ color: 0xff6a4a, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
+    const glow = A.glowSprite(0xff6a4a, 2.2); glow.position.y = 1.6; glow.material.opacity = 0.6; g.add(glow);
+    g.position.set(sp.x, 0, sp.y); g.visible = false; g.userData = { ring, glow }; S.add(g); return g;
+  });
 
   // ---------------------------------------------------------------- 매 프레임
   const tmp = new THREE.Vector3();

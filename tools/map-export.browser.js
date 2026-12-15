@@ -171,7 +171,7 @@ async function exportMap(seed) {
     ghost_starts: Array.from({ length: 5 }, (_, i) => { const [x, y] = M.ghostStart(i); return { i, x, y }; }),
     lamps: M.LAMPS.map(([x, y], i) => ({ id: 'L' + i, x, y, lantern_height: M.LAMP_HEIGHT, pole_height: r2(M.LAMP_HEIGHT + 0.5), light_radius: 9 })),
     tools: M.TOOLS.map(t => ({ key: t.key, ko: t.ko, ja: t.ja, spots: t.spots.map(([x, y], k) => ({ x, y, default: k === 0 })) })),
-    herb_spots: M.HERB_SPOTS.map(([x, y], i) => ({ id: 'E' + i, x, y })),
+    geumjul_spots: M.GEUMJUL.map(g => ({ id: 'J' + g.id, x: g.x, y: g.y, kind: g.kind })),
     hiding_spots: M.HIDING_SPOTS.map(h => ({ ...h, label: 'H' + h.id })),
     bushes: M.BUSHES.map(([x, y, n, spread], i) => ({ x, y, lumps: n, spread, approx_radius: r2(spread * 0.45 + 1.4) })),
     haystacks: M.HAYSTACKS.map(([x, y]) => ({ x, y, radius: M.HAY_RADIUS, height: 2.0, rope_height: 1.55 })),
