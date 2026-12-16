@@ -934,7 +934,7 @@ export class Game {
   }
 
   // 높음 품질에서 프레임이 계속 떨어지면(40fps 아래가 대부분) 무거운 것부터 하나씩 끈다:
-  // 1단계 달빛 그림자, 2단계 마무리 색 보정. 탭을 내렸다 온 순간처럼 튀는 프레임은 세지 않는다.
+  // 1단계 달빛 그림자, 2단계 마무리 색 보정과 빛 번짐. 탭을 내렸다 온 순간처럼 튀는 프레임은 세지 않는다.
   watchPerf(dt) {
     const P = this.perf;
     if (document.hidden || dt > 0.15) return;
@@ -948,7 +948,7 @@ export class Game {
       this.world.moon.castShadow = false;
       this.renderer.shadowMap.enabled = false;
       this.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
-    } else if (this.view.grade) this.view.grade.enabled = false;
+    } else { if (this.view.grade) this.view.grade.enabled = false; if (this.view.scatter) this.view.scatter.enabled = false; }
     console.info('graphics: lowered to stage', P.stage);
   }
 
