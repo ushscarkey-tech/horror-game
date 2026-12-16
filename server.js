@@ -270,6 +270,11 @@ setInterval(() => {
 setInterval(() => {
   const t = Date.now();
   for (const [code, room] of rooms) {
+    // 방장이 잠깐 넘게 끊겨 있으면 접속해 있는 다음 사람에게 넘긴다
+    // (예전에는 30초 동안 아무도 시작하거나 '다시 하기'를 못 눌렀다. 잠깐 끊겼다 바로 돌아오면 그대로 방장)
+    const host = room.players.get(room.hostId);
+    if (host && !host.connected && host.discAt && t - host.discAt > C.HOST_HANDOFF_S * 1000
+      && [...room.players.values()].some(q => q.connected)) { room.pickHost(); room.sendRoom(); }
     for (const p of [...room.players.values()]) {
       if (!p.connected && p.discAt && t - p.discAt > C.RECONNECT_GRACE_S * 1000) {
         if (room.state === 'lobby') room.remove(p.id);

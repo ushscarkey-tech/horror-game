@@ -563,11 +563,17 @@ export class Match {
     const p = this.ps.get(id);
     if (!p || !this.inIntro) return;
     p.ready = true;
-    const waiting = [...this.ps.values()].filter(q => !q.bot && !q.away && !q.ready && this.io.connected(q.id));
-    if (!waiting.length) {
-      const t = now() + C.INTRO_READY_COUNTDOWN_S * 1000;
-      if (t < this.introUntil) { this.introUntil = t; this.startedAt = t; }
-    }
+    this.checkAllReady();
+  }
+  // 접속한 사람이 모두 준비됐으면 곧 시작. 준비 안 한 사람이 나가도(끊겨도) 다시 확인한다
+  // (예전에는 마지막으로 남은 '준비 안 함'이 나가면 이야기 시간 150초를 다 기다렸다)
+  checkAllReady() {
+    if (!this.inIntro) return;
+    const humansIn = [...this.ps.values()].filter(q => !q.bot && !q.away && this.io.connected(q.id));
+    if (!humansIn.length || !humansIn.some(q => q.ready)) return;
+    if (humansIn.some(q => !q.ready)) return;
+    const t = now() + C.INTRO_READY_COUNTDOWN_S * 1000;
+    if (t < this.introUntil) { this.introUntil = t; this.startedAt = t; }
   }
 
   onAbility(id, m) {
@@ -715,7 +721,7 @@ export class Match {
   // ------------------------------------------------------------ 틱
   tick(dt) {
     if (this.over) return;
-    if (this.inIntro) return;
+    if (this.inIntro) { this.checkAllReady(); return; }
     const t0 = process.hrtime.bigint();
     const t = now();
 
@@ -878,8 +884,9 @@ export class Match {
         if (t < me.slowUntil) { m.slow = Math.round((me.slowUntil - t) / 100) / 10; m.stun = Math.max(0, Math.round((me.stunUntil - t) / 100) / 10); }
         // 드러난 사람: 포효·금줄 실패(모두), 도깨비불에 걸린 사람, 안개 속 웅크리지 않은 사람의 등불
         const fog = t < this.sab.fogUntil;
-        const rv = this.aliveHumans().filter(h => t < this.revealUntil || t < h.markUntil ||
-          (fog && h.hidden === null && !h.crouch && dist(h.x, h.y, me.x, me.y) < C.FOG_DOT_GHOST));
+        // 숨은 사람은 어떤 경우에도 드러나지 않는다(예전에는 포효·금줄 실패·도깨비불 표시로 숨은 자리가 새어 나갔다)
+        const rv = this.aliveHumans().filter(h => h.hidden === null && (t < this.revealUntil || t < h.markUntil ||
+          (fog && !h.crouch && dist(h.x, h.y, me.x, me.y) < C.FOG_DOT_GHOST)));
         if (rv.length) m.reveal = rv.map(h => [r2(h.x), r2(h.y)]);
       } else {
         m.sig = Math.max(0, (me.signalReadyAt - t) / 1000);
