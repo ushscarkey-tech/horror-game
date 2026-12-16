@@ -636,6 +636,12 @@ export class Game {
       case 'trapDone':
         ui.toast(t('trapDone', { tool: t('tool_' + M.TOOLS[m.tool].key) }), { dur: 2.5 });
         break;
+      case 'guardWarn':
+        ui.toast(t('guardWarn', { tool: t('tool_' + M.TOOLS[m.tool].key), left: m.left }), { warn: true, dur: 3.5 });
+        break;
+      case 'toolFled':
+        ui.toast(t(this.me && this.me.role === 'ghost' ? 'toolFled_ghost' : 'toolFled_human', { tool: t('tool_' + M.TOOLS[m.tool].key) }), { dur: 3.5 });
+        break;
       case 'searchEmpty':
         ui.toast(t('searchEmpty'), { dur: 1.5 });
         break;

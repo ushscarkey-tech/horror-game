@@ -98,5 +98,23 @@ const mk = (n) => {
     if (Math.hypot(a - x, b - y) > 0.01) check(false, `${t.ko} 후보지 (${x}, ${y})가 막힘`);
   }
 }
+{ // 물건 지키기 막기: 창귀가 도구 곁에 오래 버티면 경고 뒤 도구가 먼 후보지로 옮겨 감
+  const { m, evs } = mk(3); T += 20000;
+  const g = m.ghosts()[0], tl = m.tools[0];
+  const ox = tl.x, oy = tl.y;
+  g.x = ox + 3; g.y = oy;
+  const step = (sec) => { for (let i = 0; i < sec * 20; i++) { T += 50; m.tick(0.05); g.lastPosAt = T; } };
+  step(C.TOOL_GUARD_WARN_S + 0.2);
+  check(evs.some(e => e.kind === 'guardWarn' && e.tool === 0), '오래 머물면 창귀에게 경고');
+  check(tl.x === ox && tl.y === oy, '경고 때는 아직 제자리');
+  g.x = ox + 40; step(3); g.x = ox + 3;
+  step(C.TOOL_GUARD_S - C.TOOL_GUARD_WARN_S + 3 * C.TOOL_GUARD_DECAY_PER_S + 1);
+  check(evs.some(e => e.kind === 'toolFled' && e.tool === 0), '버티면 도구가 옮겨 감');
+  check(Math.hypot(tl.x - ox, tl.y - oy) >= C.TOOL_GUARD_MOVE_MIN, `원래 자리에서 멀리 옮겨 감(${Math.hypot(tl.x - ox, tl.y - oy).toFixed(1)}m)`);
+  check(M.TOOLS[0].spots.some(([x, y]) => x === tl.x && y === tl.y), '옮겨 간 곳은 그 도구의 후보지');
+  const t1 = m.tools[1]; g.x = t1.x + 30; g.y = t1.y; const before = [t1.x, t1.y];
+  step(C.TOOL_GUARD_S + 2);
+  check(t1.x === before[0] && t1.y === before[1], '멀리 있는 창귀는 상관없음');
+}
 console.log(fails ? `실패 ${fails}` : '단위 시험 통과');
 process.exit(fails ? 1 : 0);
