@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { CONFIG as C } from './server/config.js';
 import { Match } from './server/rules.js';
+import { godotPayload } from './server/godot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -22,6 +23,13 @@ app.get('/shared/:f', (req, res) => {
   if (!f) return res.status(404).end();
   res.type('application/javascript').sendFile(path.join(__dirname, f));
 });
+// Godot 설치판: 시작할 때 규칙 값, 맵, 최신 버전 정보를 받아 간다(server/godot.js)
+app.get('/api/godot', (_req, res) => {
+  res.set('Cache-Control', 'no-cache').type('application/json').send(godotPayload());
+});
+app.use('/godot', express.static(path.join(__dirname, 'public/godot'), {
+  setHeaders: (res, f) => { if (f.endsWith('.pck')) res.set('Content-Type', 'application/octet-stream'); },
+}));
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 const server = http.createServer(app);
