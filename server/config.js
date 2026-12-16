@@ -15,6 +15,7 @@ export const CONFIG = {
   ROOM_CODE_LEN: 4,
   NAME_MAX: 12,
   RECONNECT_GRACE_S: 30,       // 끊긴 자리를 유지하는 시간
+  HOST_HANDOFF_S: 4,           // 방장이 이만큼 끊겨 있으면 다음 사람에게 방장을 넘긴다
   EMPTY_ROOM_TTL_S: 60,        // 빈 방 삭제까지
   HEARTBEAT_MS: 25000,
 

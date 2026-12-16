@@ -193,7 +193,16 @@ $('nameInput').addEventListener('keydown', e => { if (e.key === 'Enter') $('crea
 
 net.on('_open', () => { if (screen === 'connect') setStatus(''); });
 net.on('_close', () => setStatus(t('reconnecting'), true));
-net.on('error', (m) => setStatus(t('err_' + m.code, { n: m.max || C.MAX_PLAYERS })));
+net.on('error', (m) => {
+  // 방이 사라져 이어 하기에 실패했는데 게임 화면에 남아 있으면 멈춘 화면에 갇힌다. 처음 화면으로 돌아간다
+  if (m.code === 'resume_failed' && (game || screen === 'lobby')) {
+    room = null; myId = null;
+    if (game) { game.dispose(); game = null; }
+    hideGameOverlays();
+    showScreen('connect');
+  }
+  setStatus(t('err_' + m.code, { n: m.max || C.MAX_PLAYERS }));
+});
 net.on('joined', (m) => { myId = m.id; });
 net.on('left', () => {
   room = null; myId = null;

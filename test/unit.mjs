@@ -116,5 +116,30 @@ const mk = (n) => {
   step(C.TOOL_GUARD_S + 2);
   check(t1.x === before[0] && t1.y === before[1], '멀리 있는 창귀는 상관없음');
 }
+{ // 숨은 사람은 포효·도깨비불 표시로도 창귀에게 드러나지 않음
+  const { m } = mk(3); T += 20000;
+  const [h, h2] = m.humans(), g = m.ghosts()[0];
+  const s = M.HIDING_SPOTS[0];
+  h.x = s.x; h.y = s.y; m.onInteract(h.id, { kind: 'hide', id: s.id });
+  h.markUntil = T + 5000;
+  g.x = 60; g.y = 60;
+  g.ability = { kind: 'roar', readyAt: 0, uses: 2 };
+  m.useAbility(g, 'roar');
+  const rv = (m.snapshotFor(g.id).me.reveal || []);
+  check(h.hidden !== null, '숨기 성공');
+  check(!rv.some(([x, y]) => x === Math.round(s.x * 100) / 100 && y === Math.round(s.y * 100) / 100), '포효 때 숨은 사람 자리는 안 보임');
+  check(rv.length === 1, '숨지 않은 사람은 포효로 드러남');
+}
+{ // 준비 안 한 사람이 나가도 이야기 시간을 다 기다리지 않음
+  process.env.GMG_INTRO_S = '150';
+  const conn = new Set(['p0', 'p1', 'p2']);
+  const io = { send() {}, broadcast() {}, connected: (id) => conn.has(id) };
+  const m = new R.Match({}, ['p0', 'p1', 'p2'].map(id => ({ id, name: id })), { seed: 7, duration: 600, ghosts: 1, bots: false, ghostDelay: 10 }, io);
+  process.env.GMG_INTRO_S = '0';
+  m.onReady('p0'); m.onReady('p1');
+  check(m.inIntro && m.introUntil - T > 100000, '한 명이 준비 안 하면 기다림');
+  conn.delete('p2'); T += 50; m.tick(0.05);
+  check(m.introUntil - T <= C.INTRO_READY_COUNTDOWN_S * 1000, '그 사람이 끊기면 남은 사람끼리 곧 시작');
+}
 console.log(fails ? `실패 ${fails}` : '단위 시험 통과');
 process.exit(fails ? 1 : 0);

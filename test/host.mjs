@@ -1,0 +1,31 @@
+// 방장 넘기기 시험: 방장이 끊기면 접속해 있는 다음 사람이 바로 방장이 된다. 실행: node test/host.mjs
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = 5200 + Math.floor(Math.random() * 500);
+const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+await sleep(800);
+const cl = () => new Promise(res => {
+  const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
+  const c = { ws, room: null, id: null };
+  ws.on('message', d => { const m = JSON.parse(d); if (m.t === 'joined') c.id = m.id; if (m.t === 'room') c.room = m; });
+  ws.on('open', () => res(c));
+});
+let fails = 0;
+const check = (ok, msg) => { console.log((ok ? '  ok   ' : '  FAIL ') + msg); if (!ok) fails++; };
+const a = await cl(); a.ws.send(JSON.stringify({ t: 'create', name: 'A' })); await sleep(300);
+const b = await cl(); b.ws.send(JSON.stringify({ t: 'join', name: 'B', code: a.room.code })); await sleep(300);
+check(b.room.host === a.id, '처음 방장은 만든 사람');
+a.ws.terminate(); await sleep(1500);
+check(b.room.host === a.id, '잠깐 끊긴 동안은 그대로');
+await sleep(4500);
+check(b.room.host === b.id, '방장이 몇 초 넘게 끊기면 다음 사람이 방장');
+b.ws.send(JSON.stringify({ t: 'settings', settings: { bots: true } })); await sleep(200);
+b.ws.send(JSON.stringify({ t: 'start' })); await sleep(300);
+check(b.room.state === 'play', '새 방장이 바로 시작할 수 있음');
+srv.kill();
+console.log(fails ? `실패 ${fails}` : '방장 시험 통과');
+process.exit(fails ? 1 : 0);
