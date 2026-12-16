@@ -83,5 +83,20 @@ const mk = (n) => {
   check((m.snapshotFor(g.id).me.reveal || []).length >= 1, '도깨비불에 걸린 사람은 드러남');
   for (const sp of M.GEUMJUL) check(M.resolveMove(sp.x, sp.y, C.PLAYER_RADIUS, m.col, false).every((v, i) => Math.abs(v - [sp.x, sp.y][i]) < 0.01), `금줄 자리 ${sp.kind}는 걸어 들어갈 수 있음`);
 }
+{ // 도구 자리: 판마다 다양하게, 모든 후보지가 걸어 갈 수 있고 언젠가는 뽑힘
+  const col = M.buildColliders(7);
+  const seen = new Set(), used = M.TOOLS.map(t => t.spots.map(() => 0));
+  for (let s = 1; s <= 500; s++) {
+    const idx = R.pickToolSpots(M.mulberry32(s * 7919));
+    seen.add(idx.join(''));
+    idx.forEach((k, i) => used[i][k]++);
+  }
+  check(seen.size >= 300, `도구 자리 조합이 판마다 달라짐(500판에 ${seen.size}가지)`);
+  check(used.every(u => u.every(n => n > 0)), '도구 후보지가 모두 한 번 이상 뽑힘');
+  for (const t of M.TOOLS) for (const [x, y] of t.spots) {
+    const [a, b] = M.resolveMove(x, y, C.PLAYER_RADIUS, col, false);
+    if (Math.hypot(a - x, b - y) > 0.01) check(false, `${t.ko} 후보지 (${x}, ${y})가 막힘`);
+  }
+}
 console.log(fails ? `실패 ${fails}` : '단위 시험 통과');
 process.exit(fails ? 1 : 0);
