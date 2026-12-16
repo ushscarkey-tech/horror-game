@@ -135,7 +135,7 @@ export class Match {
     const idx = pickToolSpots(this.rnd);
     this.tools = M.TOOLS.map((t, i) => ({
       i, key: t.key, spot: idx[i], x: t.spots[idx[i]][0], y: t.spots[idx[i]][1],
-      state: 'ground', by: null, everPicked: false,
+      state: 'ground', by: null, everPicked: false, guard: 0, warned: false,
     }));
     this.ritual = 0;
     this.ritualOpen = false;
@@ -499,6 +499,39 @@ export class Match {
     if (this.sab.wisps.length && this.sab.wisps.every(w => w.gone || t >= w.until)) { this.sab.wisps = []; this.ev({ kind: 'sabResolved', sab: 'wisp' }); }
   }
 
+  // 창귀가 바닥의 도구 곁에 오래 버티면 도구가 다른 후보지로 옮겨 간다
+  updateToolGuard(dt) {
+    const gs = this.ghosts().filter(g => !g.away);
+    for (const tl of this.tools) {
+      if (tl.state !== 'ground') { tl.guard = 0; tl.warned = false; continue; }
+      const near = gs.filter(g => dist(g.x, g.y, tl.x, tl.y) <= C.TOOL_GUARD_RADIUS);
+      if (near.length) tl.guard += dt;
+      else tl.guard = Math.max(0, tl.guard - dt * C.TOOL_GUARD_DECAY_PER_S);
+      if (tl.guard < C.TOOL_GUARD_WARN_S * 0.5) tl.warned = false;
+      if (near.length && !tl.warned && tl.guard >= C.TOOL_GUARD_WARN_S) {
+        tl.warned = true;
+        const left = Math.max(1, Math.round(C.TOOL_GUARD_S - tl.guard));
+        for (const g of near) if (!g.bot) this.evTo(g.id, { kind: 'guardWarn', tool: tl.i, left });
+      }
+      if (tl.guard >= C.TOOL_GUARD_S) this.fleeTool(tl, gs);
+    }
+  }
+
+  fleeTool(tl, gs) {
+    const ox = tl.x, oy = tl.y;
+    const gd = ([x, y]) => (gs.length ? Math.min(...gs.map(g => dist(x, y, g.x, g.y))) : Infinity);
+    const opts = M.TOOLS[tl.i].spots.map((sp, k) => ({ k, sp, g: gd(sp) }))
+      .filter(o => dist(o.sp[0], o.sp[1], ox, oy) >= C.TOOL_GUARD_MOVE_MIN);
+    tl.guard = 0; tl.warned = false;
+    if (!opts.length) return;
+    const far = opts.filter(o => o.g >= C.TOOL_GUARD_MOVE_MIN);
+    const pick = far.length ? far[Math.floor(this.rnd() * far.length)] : opts.reduce((a, b) => (b.g > a.g ? b : a));
+    tl.spot = pick.k;
+    [tl.x, tl.y] = pick.sp;
+    this.sound('whisper', ox, oy, 0.8);
+    this.ev({ kind: 'toolFled', tool: tl.i, x: r2(ox), y: r2(oy) });
+  }
+
   catchHuman(h, by) {
     if (h.jailed || h.role !== 'human') return;
     const px = h.x, py = h.y;
@@ -576,7 +609,7 @@ export class Match {
       const cands = this.tools.filter(tl => tl.state === 'ground' && !tl.everPicked);
       if (!cands.length) return fail('noTool');
       const tl = cands[Math.floor(this.rnd() * cands.length)];
-      const others = [0, 1, 2].filter(i => i !== tl.spot);
+      const others = M.TOOLS[tl.i].spots.map((_, i) => i).filter(i => i !== tl.spot);
       tl.spot = others[Math.floor(this.rnd() * others.length)];
       [tl.x, tl.y] = M.TOOLS[tl.i].spots[tl.spot];
       ab.readyAt = t + C.TRAP_COOLDOWN_S * 1000;
@@ -726,6 +759,9 @@ export class Match {
 
     // 사보타지
     this.updateSabotage(dt, t);
+
+    // 물건 지키기 막기
+    if (!asleep && C.TOOL_GUARD_S > 0) this.updateToolGuard(dt);
 
     // 14번: 갇힌 사람이 창귀가 되는 규칙(기본 꺼짐)
     if (C.JAILED_TURN_GHOST_S > 0) {

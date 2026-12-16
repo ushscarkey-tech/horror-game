@@ -82,6 +82,13 @@ export const CONFIG = {
   TOOL_RELAX: true,
   TOOL_RELAX_LEVELS: [[20, 20, 20], [15, 15, 15]],
   TOOL_GLOW_DIST: 6,
+  // 물건 지키기 막기: 창귀가 바닥의 도구 곁(반경)에 오래 머물면 도구가 창귀의 기운을 꺼려 다른 후보지로 옮겨 간다.
+  // 곁에 있는 동안 초가 쌓이고, 떠나 있으면 초당 DECAY만큼 줄어든다. WARN_S가 되면 그 창귀에게 경고한다. 0이면 끔.
+  TOOL_GUARD_RADIUS: 10,
+  TOOL_GUARD_S: 15,
+  TOOL_GUARD_WARN_S: 9,
+  TOOL_GUARD_DECAY_PER_S: 1,
+  TOOL_GUARD_MOVE_MIN: 20,     // 옮겨 갈 자리는 원래 자리와 창귀들에게서 이만큼은 떨어진 곳(없으면 창귀에게서 가장 먼 곳)
   CLUE_RADIUS: 2,
 
   // ---- 숨기와 수색 ----
