@@ -4,6 +4,7 @@ import * as M from '/shared/map.js';
 import { CONFIG as C } from '/shared/config.js';
 import * as A from './assets.js';
 import * as TX from './textures.js';
+import * as F from './foliage.js';
 
 const TAU = Math.PI * 2;
 
@@ -192,9 +193,14 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     }
   }
   L('pine_canopy_clump');
-  S.add(A.instanced(new THREE.IcosahedronGeometry(1, 1), A.lambert(0xffffff), clumps,
-    c => ({ x: c.x, y: c.y, z: c.z, sx: c.s, sy: c.s * 0.48, sz: c.s * 0.9, ry: c.r * 6 }),
-    (c, i, col) => col.setRGB(0.07 + c.r * 0.04, 0.13 + c.r * 0.06, 0.09 + c.r * 0.03)));
+  const clumpCol = (c, i, col) => col.setRGB(0.07 + c.r * 0.04, 0.13 + c.r * 0.06, 0.09 + c.r * 0.03);
+  S.add(A.instanced(A.rockGeometry(13, 1, 0.16), F.lumpMaterial(0xffffff, { soft: 0.75, scale: 3.2 }), clumps,
+    c => ({ x: c.x, y: c.y, z: c.z, sx: c.s, sy: c.s * 0.48, sz: c.s * 0.9, ry: c.r * 6 }), clumpCol));
+  if (high) {
+    L('pine_needle_cards');
+    S.add(F.leafCards(clumps.map(c => ({ x: c.x, y: c.y, z: c.z, sx: c.s, sy: c.s * 0.48, sz: c.s * 0.9, c: clumpCol(c, 0, new THREE.Color()) || null })),
+      { pine: true, perArea: 1.6, size: 0.9, seed: seed + 5 }));
+  }
 
   // ---------------------------------------------------------------- 건물
   for (const b of M.BUILDINGS) { L('building_' + b.key); S.add(A.mergeByMaterial(A.makeBuilding(b))); }
@@ -239,13 +245,15 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     br.position.y = 4.2; br.rotation.set(0.8 + (i % 2) * 0.25, i * 1.05, 0, 'YXZ');
     dg.add(br);
   }
-  const crownGeo = new THREE.IcosahedronGeometry(1, 1);
+  const crownGeo = A.rockGeometry(17, 2, 0.14);
+  const crowns = [];
   for (let i = 0; i < 14; i++) {
     const a = i * 2.4, d = i === 0 ? 0 : 2 + (i % 3) * 1.1;
-    const cm = new THREE.Mesh(crownGeo, A.lambert(0x1a3020));
+    const cm = new THREE.Mesh(crownGeo, F.lumpMaterial(0x1a3020, { soft: 0.8, scale: 2.2 }));
     cm.position.set(Math.cos(a) * d, 6.6 + (i % 4) * 0.5 - d * 0.25, Math.sin(a) * d);
     cm.scale.set(2.4, 1.3, 2.4);
     dg.add(cm);
+    crowns.push({ x: D.x + cm.position.x, y: cm.position.y, z: D.y + cm.position.z, sx: 2.4, sy: 1.3, sz: 2.4, c: new THREE.Color(0x1a3020) });
   }
   const rope = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.045, 6, 28), A.lambert(0xd8ccae, { emissive: 0x15130e }));
   rope.rotation.x = Math.PI / 2; rope.position.y = 1.7; dg.add(rope);
@@ -265,6 +273,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   altar.position.set(0, 0.2, 1.6); dg.add(altar);
   L('dangsan_tree');
   S.add(A.mergeByMaterial(dg));
+  if (high) { L('dangsan_leaf_cards'); S.add(F.leafCards(crowns, { perArea: 1.1, size: 0.75, seed: seed + 13 })); }
 
   // ---------------------------------------------------------------- 호식총 터
   const Sh = M.SHRINE;
@@ -347,9 +356,14 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     }
   });
   L('bush_lump');
-  S.add(A.instanced(A.rockGeometry(41, 2, 0.18), A.lambert(0xffffff), lumps,
-    l => ({ x: l.x, y: l.r * 0.5, z: l.y, sx: l.r, sy: l.r * 0.78, sz: l.r, ry: l.x }),
-    (l, i, c) => c.setRGB(0.08 + l.c * 0.05, 0.17 + l.c * 0.07, 0.09 + l.c * 0.03)));
+  const lumpCol = (l, i, c) => c.setRGB(0.04 + l.c * 0.03, 0.085 + l.c * 0.045, 0.05 + l.c * 0.02);
+  S.add(A.instanced(A.rockGeometry(41, 2, 0.18), F.lumpMaterial(0xffffff, { soft: 0.7, scale: 4.5 }), lumps,
+    l => ({ x: l.x, y: l.r * 0.5, z: l.y, sx: l.r, sy: l.r * 0.78, sz: l.r, ry: l.x }), lumpCol));
+  if (high) {
+    L('bush_leaf_cards');
+    S.add(F.leafCards(lumps.map(l => ({ x: l.x, y: l.r * 0.5, z: l.y, sx: l.r, sy: l.r * 0.78, sz: l.r, c: lumpCol(l, 0, new THREE.Color()) })),
+      { perArea: 5.5, size: 0.6, seed: seed + 9, maxCards: 12000 }));
+  }
   const hayMat = A.lambert(0xd8c49a, { map: A.texRep(TX.thatch(), 2, 1) });
   L('haystack');
   S.add(A.instanced(new THREE.LatheGeometry([[0, 2.0], [0.5, 1.85], [1.0, 1.3], [M.HAY_RADIUS, 0.6], [1.15, 0], [0, 0]].map(([x, y]) => new THREE.Vector2(x, y)), 14), hayMat, M.HAYSTACKS, ([x, y]) => ({ x, y: 0, z: y, ry: x })));
@@ -485,6 +499,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     stars.position.copy(camera.position);
     waterTex.offset.y = -t * 0.04;
     if (W.grassUniform) W.grassUniform.value = t;
+    F.windTime.value = t;
     for (const m of W.mists) {
       m.position.x += m.userData.vx * dt; m.position.z += m.userData.vz * dt;
       if (m.position.x < -20) m.position.x = 140; if (m.position.x > 140) m.position.x = -20;
