@@ -141,5 +141,62 @@ const mk = (n) => {
   conn.delete('p2'); T += 50; m.tick(0.05);
   check(m.introUntil - T <= C.INTRO_READY_COUNTDOWN_S * 1000, '그 사람이 끊기면 남은 사람끼리 곧 시작');
 }
+{ // 낚아채기: 앞쪽 손 닿는 거리 안은 잡고, 뒤쪽·멀리·집 너머는 헛손질
+  const { m, evs } = mk(4); T += 20000;
+  const g = m.ghosts()[0]; const [a, b, c] = m.humans();
+  g.x = 60; g.y = 100; g.yaw = 0; // 북(-y)을 본다
+  for (const h of [a, b, c]) { h.x = 10 + Math.random(); h.y = 10; }
+  a.x = 60; a.y = 97.8; // 앞 2.2m
+  check(m.grab(g, 0) === a && a.jailed, '앞쪽 2.2m 사람을 낚아챔');
+  check(m.grab(g, 0) === null, '잡은 직후에는 잠깐 못 뻗음');
+  T += 600;
+  b.x = 60; b.y = 102.3; // 뒤 2.3m
+  check(m.grab(g, 0) === false && !b.jailed, '등 뒤 2.3m는 헛손질');
+  T += 800;
+  check(m.grab(g, 0) === null, '헛손질하면 1.4초 동안 못 뻗음');
+  T += 700;
+  b.x = 60; b.y = 98.9; // 뒤가 아니라 앞 1.1m 안쪽: 방향 상관없음 영역
+  b.x = 61.2; b.y = 100.5; // 옆 1.3m
+  check(m.grab(g, 0) === b, '1.6m 안은 방향 상관없이 잡음');
+  T += 600;
+  c.x = 60; c.y = 96.2; // 앞 3.8m
+  check(m.grab(g, 0) === false && !c.jailed, '앞 3.8m는 손이 안 닿음');
+  T += 1500;
+  // 집 너머: 첫 건물 옆에서
+  const bd = M.BUILDINGS[0];
+  g.x = bd.x - 0.6; g.y = bd.y + bd.h / 2; c.x = bd.x + 1.2; c.y = g.y;
+  check(M.grabBlocked(g.x, g.y, c.x, c.y, m.col), '집 벽 너머는 막힘');
+  check(m.grab(g, -Math.PI / 2) === false && !c.jailed, '집 너머 사람은 못 잡음');
+  check(evs.some(e => e.kind === 'grab' && e.hit === a.id) && evs.some(e => e.kind === 'grab' && e.hit === null), '낚아채기 이벤트(잡음/헛손질)');
+}
+{ // 둔갑: 사람 화면에는 동료로, 낚아채면 풀림
+  const { m, evs } = mk(4); T += 20000;
+  const g = m.ghosts()[0]; g.ability = { kind: 'lure', readyAt: 0, uses: Infinity };
+  const hs = m.humans(); hs.forEach((h, i) => { h.x = 20 + i * 5; h.y = 20; });
+  g.x = 60; g.y = 100;
+  check(m.useAbility(g, 'lure', 0, 0) && g.disguise, '둔갑 발동');
+  const sh = m.snapshotFor(hs[0].id);
+  const real = sh.players.find(e => e.id === g.id), fake = sh.players.find(e => e.id === 'dg_' + g.id);
+  check(real && real.x === undefined && fake && fake.r === 0 && fake.x === 60 && hs.some(h => h.id === fake.as), '사람 화면: 창귀 자리는 비고 동료 모습(진짜 이름)으로 보임');
+  const sg = m.snapshotFor(g.id);
+  check(!sg.players.some(e => String(e.id).startsWith('dg_')) && sg.me.dg > 0, '창귀 자신에게는 둔갑 남은 시간');
+  hs[1].x = 60; hs[1].y = 98;
+  m.grab(g, 0);
+  check(!g.disguise && evs.some(e => e.kind === 'unmask' && e.why === 'grab') && hs[1].jailed, '낚아채면 정체가 드러남');
+  T += 41000;
+  check(m.useAbility(g, 'lure', 0, 0), '쿨타임 뒤 다시 둔갑');
+  T += C.DISGUISE_S * 1000 + 100; m.tick(0.05);
+  check(!g.disguise && evs.some(e => e.kind === 'unmask' && e.why === 'time'), '시간이 다 되면 풀림');
+}
+{ // 창귀 정하기: 방장이 고른 사람
+  const io = { send() {}, broadcast() {}, connected() { return true; } };
+  const pl = Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, name: 'p' + i }));
+  const m1 = new R.Match({}, pl, { seed: 3, duration: 600, ghosts: 1, ghostPick: 'host', ghostIds: ['p2', 'p4'], bots: false }, io);
+  check(m1.ghosts().map(g => g.id).sort().join() === 'p2,p4', '방장이 고른 두 사람이 창귀');
+  const m2 = new R.Match({}, pl, { seed: 3, duration: 600, ghosts: 1, ghostPick: 'host', ghostIds: ['gone'], bots: false }, io);
+  check(m2.ghosts().length === 1, '고른 사람이 없으면 무작위(창귀 수 설정대로)');
+  const m3 = new R.Match({}, pl.slice(0, 2), { seed: 3, duration: 600, ghosts: 1, ghostPick: 'host', ghostIds: ['p0', 'p1'], bots: false }, io);
+  check(m3.humans().length === 1, '모두 골라도 사람은 한 명 남음');
+}
 console.log(fails ? `실패 ${fails}` : '단위 시험 통과');
 process.exit(fails ? 1 : 0);

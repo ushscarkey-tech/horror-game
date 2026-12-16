@@ -361,6 +361,18 @@ export function resolveMove(x, y, r, col, ghost) {
   return [x, y];
 }
 
+// 낚아채기: 창귀와 사람 사이를 집·나무·바위가 막는지(창귀는 담장을 통과하니 담장은 막지 않는다)
+export function grabBlocked(ax, ay, bx, by, col) {
+  const d = Math.hypot(bx - ax, by - ay);
+  const n = Math.max(2, Math.ceil(d / 0.15));
+  for (let i = 1; i < n; i++) {
+    const x = ax + (bx - ax) * i / n, y = ay + (by - ay) * i / n;
+    for (const q of col.rects) if (q.ghost && x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) return true;
+    for (const c of col.circles) if (c.r >= 0.6 && (x - c.x) ** 2 + (y - c.y) ** 2 < c.r * c.r) return true;
+  }
+  return false;
+}
+
 // 창귀가 벽 통과 중인지(담장·돌담 안). 집은 이제 창귀도 못 들어간다
 export function inWallish(x, y, col) {
   for (const q of col.rects) if (!q.ghost && x > q.x0 && x < q.x1 && y > q.y0 && y < q.y1) return true;

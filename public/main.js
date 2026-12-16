@@ -277,31 +277,54 @@ function renderLobby() {
   setVar('delay', room.settings.ghostDelay || C.GHOST_DELAY_S);
   const ul = $('plist');
   ul.innerHTML = '';
+  // 창귀 정하기: 방장이 고르는 모드면 이름을 눌러 창귀로 표시/해제
+  const pickMode = room.settings.ghostPick === 'host' && !room.settings.bots;
+  const picked = new Set(room.settings.ghostIds || []);
   for (const p of room.players) {
     const li = document.createElement('li');
     const n = document.createElement('span'); n.textContent = p.name + (p.id === myId ? '  ·' : '');
     const tag = document.createElement('span'); tag.className = 'tag' + (p.id === room.host ? ' host' : '');
     tag.textContent = p.id === room.host ? t('host') : p.connected ? '' : t('offline');
-    li.append(n, tag); ul.appendChild(li);
+    li.append(n, tag);
+    if (pickMode) {
+      const g = document.createElement('span'); g.className = 'tag ghost';
+      g.textContent = picked.has(p.id) ? '👹 ' + t('ghostRole') : '';
+      li.insertBefore(g, tag);
+      li.classList.toggle('isghost', picked.has(p.id));
+      if (isHost) {
+        li.classList.add('pickable');
+        li.onclick = () => {
+          const ids = new Set(room.settings.ghostIds || []);
+          if (ids.has(p.id)) ids.delete(p.id);
+          else if (ids.size < room.players.length - 1 && ids.size < C.GHOST_CHOICES.at(-1)) ids.add(p.id);
+          room.settings.ghostIds = [...ids];
+          sendSettings();
+        };
+      }
+    }
+    ul.appendChild(li);
   }
   if (![...durSel.options].some(o => +o.value === room.settings.duration)) {
     const o = document.createElement('option'); o.value = room.settings.duration; o.textContent = room.settings.duration + 's'; durSel.appendChild(o);
   }
   durSel.value = String(room.settings.duration);
   $('setGhosts').value = String(room.settings.ghosts);
+  $('setPick').value = room.settings.ghostPick || 'random';
   $('setBots').checked = !!room.settings.bots;
-  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay']) $(id).disabled = !isHost;
+  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay', 'setPick']) $(id).disabled = !isHost;
+  $('setGhosts').disabled = !isHost || pickMode;
   const n = room.players.filter(p => p.connected).length;
   $('startBtn').disabled = !isHost || n < (room.settings.bots ? 1 : C.MIN_PLAYERS);
   $('startBtn').classList.toggle('hidden', !isHost);
-  $('lobbyNote').textContent = isHost ? (n < C.MIN_PLAYERS && !room.settings.bots ? t('err_need_players') : '') : t('waitHost');
+  $('lobbyNote').textContent = isHost ? (n < C.MIN_PLAYERS && !room.settings.bots ? t('err_need_players') : pickMode ? (picked.size ? t('pickCount', { n: picked.size }) : t('pickHint')) : '') : t('waitHost');
 }
 const sendSettings = () => net.send({
   t: 'settings',
-  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, bots: $('setBots').checked, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
+  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, ghostPick: $('setPick').value, ghostIds: (room && room.settings.ghostIds) || [], bots: $('setBots').checked, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
 });
 durSel.onchange = sendSettings;
 $('setGhosts').onchange = sendSettings;
+$('setPick').onchange = sendSettings;
 $('setBots').onchange = sendSettings;
 maxSel.onchange = sendSettings;
 delaySel.onchange = sendSettings;

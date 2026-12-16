@@ -100,6 +100,8 @@ export const ui = {
       return `<div class="${off ? 'off' : ''}"><span class="k">${key}</span>${escapeHtml(name)}  <span>${state}${u}</span></div>`;
     };
     let h = `<div class="left">${escapeHtml(t('humansLeft', { n: me.left ?? '-' }))}</div>`;
+    if (me.dg) h += `<div class="left" style="color:#f0c27a">${escapeHtml(t('disguiseLeft', { s: Math.ceil(me.dg) }))}</div>`;
+    h += line(document.body.classList.contains('touch') ? '✋' : 'LMB', t('grab'), me.grab || 0, 0, true);
     if (ab) h += line('Q', t('ability_' + ab.k), ab.cd, ab.u, ab.u === -1);
     h += line('F', t('sabotage_geumjul'), sab.cd, sab.geumjul ?? 0, false);
     h += line('G', t('sabotage_fog'), sab.cd, sab.fog ?? 0, false);

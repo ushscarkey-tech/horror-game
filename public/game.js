@@ -7,6 +7,7 @@ import { createWorld } from './world.js';
 import { makeRenderer, View, setupMoonShadows, getQuality } from './post.js';
 import { SHOTS, shotCamera, TOUR_LABELS } from './cinema.js';
 import { Minimap } from './minimap.js';
+import { FogFx } from './fogfx.js';
 import { IS_TOUCH, TouchControls } from './touch.js';
 import { setVar } from './i18n.js';
 import { ui } from './ui.js';
@@ -155,13 +156,15 @@ export class Game {
 
     this.remotes = new Map();
     this.buildStoneFx();
+    this.fogFx = new FogFx(this.scene, this.audio, this.col);
   }
 
   // ============================================================ 원격 플레이어
-  remoteFor(id) {
+  remoteFor(id, asId) {
     let r = this.remotes.get(id);
     if (r) return r;
-    const info = this.roster.get(id) || { name: '?', role: 'human' };
+    // 'dg_'로 시작하면 둔갑한 창귀: 빌린 동료 이름의 사람 모습
+    const info = String(id).startsWith('dg_') ? { name: (this.roster.get(asId) || {}).name || '?', role: 'human' } : (this.roster.get(id) || { name: '?', role: 'human' });
     const obj = info.role === 'ghost' ? A.makeGhostModel() : A.makeHumanModel();
     const label = A.textSprite(info.name, { height: 0.26 });
     label.position.y = info.role === 'ghost' ? 2.35 : 2.0;
@@ -195,6 +198,9 @@ export class Game {
     document.addEventListener('keydown', this._kd);
     document.addEventListener('keyup', this._ku);
     document.addEventListener('mousemove', this._mm);
+    // 창귀: 왼쪽 클릭으로 낚아채기
+    this._md = (e) => { if (e.button === 0 && document.pointerLockElement === this.canvas && !this.over && !this.disposed) this.grab(); };
+    document.addEventListener('mousedown', this._md);
     document.addEventListener('pointerlockchange', this._plc);
     this._blur = () => { this.keys.clear(); this.releaseHold(); };
     window.addEventListener('blur', this._blur);
@@ -260,6 +266,7 @@ export class Game {
       if (code === 'KeyT' && H && !this.me.jailed) { if (!this.keyTHeld) this.startAim(); this.keyTHeld = true; return; }
       if (code === 'KeyM') { this.minimap.toggleBig(); return; }
       if (code === 'KeyE') this.pressE();
+      else if (code === 'Grab' && !H) this.grab();
       else if (code === 'KeyQ' && !H) this.useAbility(this.me.ability);
       else if (code === 'KeyF' && !H) this.useAbility('sabGeumjul');
       else if (code === 'KeyG' && !H) this.useAbility('sabFog');
@@ -478,6 +485,20 @@ export class Game {
     return [this.me.x - Math.sin(this.me.yaw) * k, this.me.y - Math.cos(this.me.yaw) * k];
   }
 
+  // 낚아채기: 서버가 판정한다. 화면은 바로 팔 뻗는 모습과 소리를 낸다
+  grab() {
+    const me = this.me;
+    if (me.role !== 'ghost' || this.introActive || this.over || this.death || (this.wakeLeft > 0)) return;
+    const n = performance.now();
+    if (n < (me.grabReadyAt || 0) || n < (me.stunUntil || 0)) return;
+    me.grabReadyAt = n + C.GRAB_CD_S * 1000; // 서버 답(헛손질이면 더 길게)이 오기 전까지
+    this.lungeAt = n;
+    this.net.send({ t: 'grab', yaw: +me.yaw.toFixed(3) });
+    this.audio.playSound('grab', null, 0.7);
+    const cf = ui.$('clawFx'); if (cf) { cf.classList.remove('on'); void cf.offsetWidth; cf.classList.add('on'); }
+    this.hints.trigger && this.hints.trigger('grab');
+  }
+
   useAbility(kind) {
     if (!kind) return;
     const m = { t: 'ability', kind };
@@ -509,13 +530,16 @@ export class Game {
     this.snap = s;
     if (s.need) setVar('need', s.need);
     this.tools = s.tools;
+    const seenDg = new Set();
     for (const e of s.players) {
+      if (e.as !== undefined) seenDg.add(e.id);
       if (e.id === this.me.id) {
         this.me.jailed = !!e.j;
         if (!e.j) this.lastFreeAt = performance.now();
         continue;
       }
-      const r = this.remoteFor(e.id);
+      const r = this.remoteFor(e.id, e.as);
+      r.dg = !!e.dg;
       r.hidden = !!e.h; r.jailed = !!e.j; r.away = !!e.a;
       if (e.r === 1 && r.role !== 'ghost') this.convertRemote(r, 'ghost');
       if (e.x === undefined) { r.known = false; r.buf.length = 0; continue; }
@@ -526,8 +550,14 @@ export class Game {
       r.hit = e.hit | 0;
       if (r.buf.length > 30) r.buf.shift();
     }
+    for (const r of this.remotes.values()) if (String(r.id).startsWith('dg_') && !seenDg.has(r.id)) { r.known = false; r.buf.length = 0; r.obj.visible = false; }
     const me = s.me || {};
+    this.me.disguised = me.dg || 0;
     if (me.stones !== undefined) { this.me.stones = me.stones; this.me.stoneCd = me.stoneCd; }
+    if (me.grab !== undefined && this.me.role === 'ghost') {
+      const n = performance.now(), until = n + me.grab * 1000;
+      if (me.grab > 0 || !this.lungeAt || n - this.lungeAt > 400) this.me.grabReadyAt = until;
+    }
     if (me.slow !== undefined) { const n = performance.now(); this.me.slowUntil = n + me.slow * 1000; this.me.stunUntil = n + (me.stun || 0) * 1000; }
     // 서버 기력이 화면보다 한참 적을 때만 맞춘다(서버는 1초씩 묶어 계산하므로 조금 늦다. 위로 튀는 일은 없게)
     if (me.st !== undefined && me.st < this.me.stamina - 0.3) { this.me.stamina = me.st; if (me.st <= 0.01) this.me.tired = true; }
@@ -596,6 +626,30 @@ export class Game {
         }
         if (m.id !== this.me.id) this.audio.playSound('lampOff', null, 0.8);
         break;
+      case 'grab': {
+        if (m.by === this.me.id) {
+          if (!m.hit) { ui.toast(t('grabMiss'), { dur: 1 }); this.me.grabReadyAt = performance.now() + C.GRAB_MISS_CD_S * 1000; }
+        } else {
+          const r = this.remotes.get(m.by);
+          if (r) r.lungeAt = performance.now();
+          if (m.hit !== this.me.id) this.audio.playSound('grab', { x: m.x, y: 1.6, z: m.y }, 0.8);
+        }
+        break;
+      }
+      case 'disguise':
+        if (m.id === this.me.id) ui.toast(t('disguiseMe', { name: name(m.as), s: m.dur }), { dur: 3 });
+        else ui.toast(t('disguiseOther', { name: name(m.id), as: name(m.as) }), { dur: 2.5 });
+        break;
+      case 'unmask': {
+        const r = this.remotes.get(m.id);
+        if (r) r.unmaskAt = performance.now();
+        const fake = this.remotes.get('dg_' + m.id);
+        if (fake) { fake.known = false; fake.buf.length = 0; fake.obj.visible = false; }
+        if (m.id === this.me.id) { if (m.why !== 'grab' && m.why !== 'catch') ui.toast(t('unmaskMe'), { dur: 2 }); }
+        else if (H && m.why !== 'time') { ui.toast(t('unmasked', { name: name(m.as) }), { warn: true, dur: 3.5 }); ui.dim(0.35, 500); }
+        else if (H) ui.toast(t('unmaskedQuiet', { name: name(m.as) }), { dur: 3 });
+        break;
+      }
       case 'rescued':
         ui.toast(t('rescued', { name: name(m.id) }), { dur: 3 });
         if (m.id === this.me.id) { this.spectateIdx = -1; this.spectateId = null; }
@@ -1113,7 +1167,7 @@ export class Game {
     this.nearestGhost = nearestGhost; this.nearestGhostObj = nearestGhostObj;
 
     for (const r of this.remotes.values()) {
-      if (!r.known) continue;
+      if (!r.known) { if (r.role === 'ghost') this.audio.ghostVoice(r.id, null, false); continue; }
       const d = Math.hypot(r.x - cam.x, r.y - cam.z);
       const ud = r.obj.userData;
       if (r.role === 'human') {
@@ -1153,8 +1207,18 @@ export class Game {
         if (this.spectateId === r.id) r.obj.visible = false; // 갇힌 사람이 이 창귀 시점을 보는 중
         // 돌에 맞으면 1.5초 동안 드러나고, 휘청이는 동안 뒤로 젖혀진다
         const sinceHit = r.hitAt ? (now - r.hitAt) / 1000 : 99;
+        // 둔갑이 풀린 순간: 2초 동안 또렷하게 드러난다
+        const sinceUn = r.unmaskAt ? (now - r.unmaskAt) / 1000 : 99;
+        if (sinceUn < 2 && !viewerGhost) { r.vis = Math.max(r.vis, 0.9 * (1 - sinceUn / 2) + 0.1); r.obj.visible = true; for (const m of ud.mats) m.opacity = r.vis; ud.faceMat.opacity = Math.min(1, r.vis * 1.6); }
         if (sinceHit < 1.5 && !viewerGhost) { r.vis = Math.max(r.vis, 0.85 * (1 - sinceHit / 1.5) + 0.1); r.obj.visible = true; for (const m of ud.mats) m.opacity = r.vis; ud.faceMat.opacity = Math.min(1, r.vis * 1.6); }
         if (r.obj.visible) A.animateGhost(r.obj, now / 1000 + r.x * (r.hit ? 0.5 : 1));
+        // 낚아채기: 두 팔을 앞으로 확 뻗었다 거둔다(0.55초)
+        const sl = r.lungeAt ? (now - r.lungeAt) / 550 : 9;
+        if (sl < 1) {
+          const k = sl < 0.25 ? sl / 0.25 : 1 - (sl - 0.25) / 0.75;
+          ud.arms.forEach((a) => { a.rotation.x = 1.45 * k; });
+          if (r.obj.visible) { r.vis = Math.max(r.vis, 0.8 * k); for (const m of ud.mats) m.opacity = r.vis; }
+        }
         const stag = r.hit === 2 || sinceHit < C.STONE_STUN_S ? Math.max(0, 1 - sinceHit / 1.2) : 0;
         r.obj.rotation.x = -0.35 * stag + (stag ? Math.sin(now / 40) * 0.05 * stag : 0);
       }
@@ -1197,6 +1261,8 @@ export class Game {
     // 그믐 안개: 안개 빛을 잿빛으로(밤하늘색 대신)
     this.fogTint = lerp(this.fogTint || 0, lampsOut ? 1 : 0, 1 - Math.exp(-dt * 0.8));
     if (this.fogTint > 0.01) fg.color.lerp(FOG_GREY, 0.55 * this.fogTint);
+    // 안개 속 헛것·붉은 눈·속삭임(내 화면만)
+    if (this.fogFx) this.fogFx.update(now, dt, me, me.yaw, lampsOut && !me.jailed && me.hidden === null && !this.death && !this.over && !this.introActive, this.nearestGhost ?? Infinity);
 
     // 내 등불
     const dark = !!(s && s.sab.fog);
@@ -1363,7 +1429,13 @@ export class Game {
       cam.position.set(x + Math.sin(tt * 0.9) * 0.012 * shake, eye + bob + (me.hidden === null ? me.z : 0) + Math.sin(tt * 0.7 + 1) * 0.01 * shake, y);
       const hs = this.hitShakeAt ? Math.max(0, 1 - (now - this.hitShakeAt) / 700) : 0;
       cam.rotation.set(me.pitch + Math.sin(tt * 0.83) * 0.006 * shake + Math.sin(tt * 47) * 0.03 * hs + 0.08 * hs, me.yaw + Math.sin(tt * 0.61 + 2) * 0.008 * shake + Math.sin(tt * 39 + 1) * 0.03 * hs, Math.sin(tt * 0.5) * 0.018 * shake + 0.06 * hs, 'YXZ');
-      const fov = 72 - 9 * fr;
+      const lg = this.lungeAt ? (now - this.lungeAt) / 450 : 9;
+      let fov = 72 - 9 * fr;
+      if (lg < 1) {
+        const k = lg < 0.3 ? lg / 0.3 : 1 - (lg - 0.3) / 0.7;
+        fov -= 7 * k;
+        cam.position.x -= Math.sin(me.yaw) * 0.35 * k; cam.position.z -= Math.cos(me.yaw) * 0.35 * k; cam.position.y -= 0.15 * k;
+      }
       if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
     }
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
@@ -1467,6 +1539,8 @@ export class Game {
     document.removeEventListener('keydown', this._kd);
     document.removeEventListener('keyup', this._ku);
     document.removeEventListener('mousemove', this._mm);
+    document.removeEventListener('mousedown', this._md);
+    if (this.fogFx) this.fogFx.dispose();
     document.removeEventListener('pointerlockchange', this._plc);
     window.removeEventListener('blur', this._blur);
     document.body.classList.remove('hiding');

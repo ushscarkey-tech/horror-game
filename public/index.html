@@ -182,6 +182,18 @@
   body.hiding #slitTop, body.hiding #slitBot { height: 44vh; }
   #vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,.7) 100%); }
   body.role-ghost #vignette { background: radial-gradient(ellipse at center, transparent 50%, rgba(30,0,0,.3) 82%, rgba(10,0,0,.6) 100%); }
+  /* 그믐 안개: 화면 가장자리가 잿빛으로 숨 쉬듯 조여 온다 */
+  #fogVignette { position: absolute; inset: 0; opacity: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 30%, rgba(120,126,134,.18) 58%, rgba(40,44,50,.85) 100%); }
+  /* 낚아채기: 손톱 자국이 화면을 긋고 사라진다 */
+  #clawFx { position: absolute; inset: 0; pointer-events: none; opacity: 0; }
+  #clawFx i { position: absolute; top: 30%; width: 3px; height: 40%; background: linear-gradient(transparent, rgba(150,20,20,.85), transparent);
+    transform: rotate(28deg) scaleY(0); transform-origin: top; border-radius: 2px; }
+  #clawFx i:nth-child(1) { left: 44%; } #clawFx i:nth-child(2) { left: 49%; top: 27%; } #clawFx i:nth-child(3) { left: 54%; }
+  #clawFx.on { animation: clawFade .55s ease-out; }
+  #clawFx.on i { animation: clawCut .22s ease-out forwards; }
+  @keyframes clawFade { 0% { opacity: 1; } 60% { opacity: 1; } 100% { opacity: 0; } }
+  @keyframes clawCut { to { transform: rotate(28deg) scaleY(1); } }
   /* 창귀가 가까울 때 */
   #fear { position: absolute; inset: 0; opacity: 0; transition: opacity .3s;
     background: radial-gradient(ellipse at center, transparent 22%, rgba(25,0,0,.55) 58%, rgba(0,0,0,.96) 100%); }
@@ -507,6 +519,11 @@
 <!-- 로비 -->
 <div id="lobby" class="screen hidden">
   <div class="panel">
+    <style>
+      .plist li.pickable { cursor: pointer; }
+      .plist li.pickable:hover { background: rgba(255,255,255,.05); }
+      .plist li.isghost .tag.ghost { color: #ff7a5a; }
+    </style>
     <label class="field" data-i18n="roomCode"></label>
     <div class="code-big"><span id="lobbyCode">----</span><button class="btn" id="copyBtn" data-i18n="copy"></button></div>
     <label class="field"><span data-i18n="players"></span> <span id="pcount"></span></label>
@@ -514,6 +531,8 @@
     <div class="settings">
       <span data-i18n="duration"></span>
       <select id="setDuration"></select>
+      <span data-i18n="ghostPick"></span>
+      <select id="setPick"><option value="random" data-i18n="pickRandom"></option><option value="host" data-i18n="pickHost"></option></select>
       <span data-i18n="ghostCount"></span>
       <select id="setGhosts">
         <option value="auto" data-i18n="auto"></option>
@@ -542,6 +561,8 @@
   <div id="hud">
     <div id="vignette"></div>
     <div id="fear"></div>
+    <div id="fogVignette"></div>
+    <div id="clawFx"><i></i><i></i><i></i></div>
     <div id="ghostDir"><i></i></div>
     <div id="slitTop"></div><div id="slitBot"></div>
     <div id="dim"></div>

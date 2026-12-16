@@ -56,7 +56,7 @@ class Room {
     this.players = new Map(); // id -> {id,name,token,ws,joinedAt,connected,discAt}
     this.hostId = null;
     this.state = 'lobby'; // lobby | play | end
-    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S };
+    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S };
     this.match = null;
     this.emptySince = null;
     this.result = null;
@@ -92,6 +92,7 @@ class Room {
     tokens.delete(p.token);
     this.players.delete(id);
     if (this.match) this.match.markGone(id);
+    if (this.settings.ghostIds) this.settings.ghostIds = this.settings.ghostIds.filter(g => g !== id);
     if (this.hostId === id) this.pickHost();
     this.sendRoom();
   }
@@ -219,6 +220,9 @@ function handle(ws, m) {
       const mp = Number(s.maxPlayers);
       if (Number.isInteger(mp) && mp >= 2 && mp <= C.MAX_PLAYERS_LIMIT) room.settings.maxPlayers = mp;
       if (typeof s.bots === 'boolean') room.settings.bots = s.bots;
+      // 창귀 정하기: random(무작위) 또는 host(방장이 고름). 고른 사람 목록은 방에 있는 사람만, 최대 창귀 수 상한까지
+      if (s.ghostPick === 'random' || s.ghostPick === 'host') room.settings.ghostPick = s.ghostPick;
+      if (Array.isArray(s.ghostIds)) room.settings.ghostIds = [...new Set(s.ghostIds.map(String))].filter(id => room.players.has(id)).slice(0, C.GHOST_CHOICES.at(-1));
       if (s.seed === null || (Number.isInteger(s.seed) && s.seed > 0)) room.settings.seed = s.seed;
       room.sendRoom();
       return;
@@ -245,6 +249,10 @@ function handle(ws, m) {
     case 'interact': if (room.match && room.state === 'play') room.match.onInteract(me.id, m); return;
     case 'ability': if (room.match && room.state === 'play') room.match.onAbility(me.id, m); return;
     case 'ping': if (room.match && room.state === 'play') room.match.onPing(me.id, m); return;
+    case 'tp': // 시험용 순간이동(GMG_TEST_TP=1일 때만)
+      if (process.env.GMG_TEST_TP === '1' && room.match) { const q = room.match.ps.get(me.id); if (q) room.match.teleport(q, +m.x, +m.y); }
+      return;
+    case 'grab': if (room.match && room.state === 'play') room.match.onGrab(me.id, m); return;
     case 'throw': if (room.match && room.state === 'play') room.match.onThrow(me.id, m); return;
     case 'ready': if (room.match && room.state === 'play') room.match.onReady(me.id); return;
   }

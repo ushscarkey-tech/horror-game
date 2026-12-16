@@ -49,6 +49,7 @@ export class TouchControls {
       right += btn('KeyR', '🔔', t('t_signal'), 'jail');
       right += btn('Tab', '👁', t('t_spect'), 'jail');
     } else {
+      right += btn('Grab', '✋', t('grab'), 'big');
       right += btn('KeyQ', 'Q', t('ability_' + (g.me.ability || 'lure')));
       right += btn('KeyF', 'F', t('sabotage_geumjul'));
       right += btn('KeyG', 'G', t('sabotage_fog'));

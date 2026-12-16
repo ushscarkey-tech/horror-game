@@ -156,6 +156,11 @@ export function updateBot(match, p, dt) {
     match.checkPhase(p);
   }
 
+  // 낚아채기: 쫓던 사람이 손 닿는 거리 안이면 팔을 뻗는다(봇은 사람보다 조금 짧게)
+  if (nearest && !nearest.jailed && dist(p.x, p.y, nearest.x, nearest.y) < C.BOT_GRAB_REACH && t >= p.grabReadyAt) {
+    match.grab(p, Math.atan2(-(nearest.x - p.x), -(nearest.y - p.y)));
+  }
+
   // 능력
   if (t >= b.nextAbility) {
     b.nextAbility = t + C.BOT_ABILITY_EVERY_S * 1000;

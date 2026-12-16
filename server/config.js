@@ -58,7 +58,15 @@ export const CONFIG = {
   SPEED_CHECK_SLACK: 1.6,      // 서버 속도 검사 여유 배수(느슨하게)
 
   // ---- 잡기, 굴, 구출 ----
-  CATCH_DIST: 1.1,          // 거의 몸이 닿아야 잡힌다(지연 때문에 사람 화면에서는 조금 더 멀어 보일 수 있다)
+  CATCH_DIST: 1.1,          // 몸이 닿으면 그냥 잡힌다
+  // 낚아채기(창귀, 왼쪽 클릭): 앞으로 팔을 뻗어 손이 닿는 거리 안, 바라보는 쪽 부채꼴 안의 사람을 잡는다.
+  // 겹쳐야만 잡히던 때는 인터넷 지연 때문에 너무 잡기 힘들었다. 헛손질하면 잠깐 다시 못 뻗는다.
+  GRAB_REACH: 2.6,           // 손이 닿는 거리(m)
+  GRAB_LAG_SLACK: 0.6,       // 지연 여유: 서버 위치로 이만큼 더 멀어도 잡힌다
+  GRAB_CONE_DEG: 55,         // 바라보는 방향에서 좌우 이 각도 안(1.6m 안은 방향 상관없음)
+  GRAB_NEAR_ANY: 1.6,
+  GRAB_CD_S: 0.5,            // 잡은 뒤 다시 뻗기까지
+  GRAB_MISS_CD_S: 1.4,       // 헛손질 뒤 다시 뻗기까지
   RESCUE_HOLD_S: 3,
   SIGNAL_COOLDOWN_S: 20,
   SIGNAL_SHOW_S: 3,
@@ -106,8 +114,11 @@ export const CONFIG = {
   // ---- 창귀 능력(Q) ----
   // 창귀에게 앞에서부터 하나씩 나눠 준다.
   ABILITY_ORDER: ['lure', 'trap', 'roar'],
+  // 둔갑(예전 이름 홀림, 키는 lure 그대로): 사람들 눈에 등불 든 동료(진짜 동료 이름)로 보인다.
+  // 낚아채기(맞든 헛손질이든), 몸으로 잡기, 돌에 맞기, 시간이 다 되면 정체가 드러난다.
+  DISGUISE_S: 15,
   LURE_RANGE: 20,
-  LURE_COOLDOWN_S: 25,
+  LURE_COOLDOWN_S: 40,
   LURE_USES: Infinity,
   TRAP_COOLDOWN_S: 60,
   TRAP_USES: 2,
@@ -153,6 +164,7 @@ export const CONFIG = {
 
   // ---- 봇 ----
   BOT_ABILITY_EVERY_S: 5,
+  BOT_GRAB_REACH: 1.9,         // 봇 창귀가 낚아채기를 하는 거리
   BOT_SEE: 22,                 // 봇 창귀가 사람을 알아보는 거리
   BOT_SEE_CROUCH: 9,           // 웅크린 사람
   BOT_HEAR_RUN: 26,            // 달리는 발소리를 듣는 거리

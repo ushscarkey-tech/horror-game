@@ -95,7 +95,9 @@ export class Match {
     } else {
       const n = settings.ghosts === 'auto' ? C.ghostCountAuto(real.length) : Number(settings.ghosts);
       const g = Math.max(1, Math.min(n, real.length - 1));
-      ghostIds = shuffle(real.map(p => p.id), this.rnd).slice(0, g);
+      // 방장이 고른 창귀(지금 들어와 있는 사람만, 사람이 한 명은 남게). 아무도 안 골랐으면 무작위
+      const picked = settings.ghostPick === 'host' ? (settings.ghostIds || []).filter(id => real.some(p => p.id === id)).slice(0, real.length - 1) : [];
+      ghostIds = picked.length ? picked : shuffle(real.map(p => p.id), this.rnd).slice(0, g);
     }
     let gi = 0, hi = 0;
     const humanOrder = shuffle(real.filter(p => !ghostIds.includes(p.id)).map(p => p.id), this.rnd);
@@ -114,7 +116,7 @@ export class Match {
         signalReadyAt: 0, pingReadyAt: 0,
         stamina: 1, tired: false, crouch: false,
         stones: role === 'human' ? C.STONE_USES : 0, stoneReadyAt: 0,
-        stunUntil: 0, slowUntil: 0, hitAt: 0,
+        stunUntil: 0, slowUntil: 0, hitAt: 0, grabReadyAt: 0, disguise: null,
         phase: { inside: false, last: 0, level: 0 },
         markUntil: 0,
         bot: bot ? { target: null, nextAbility: now() + 4000, searchUntil: 0, wander: null, searched: new Map() } : null,
@@ -532,8 +534,18 @@ export class Match {
     this.ev({ kind: 'toolFled', tool: tl.i, x: r2(ox), y: r2(oy) });
   }
 
+  // 둔갑이 풀린다(사람들에게 정체가 드러남)
+  unmask(p, why) {
+    if (!p || !p.disguise) return;
+    const as = p.disguise.as;
+    p.disguise = null;
+    this.ev({ kind: 'unmask', id: p.id, as, why, x: r2(p.x), y: r2(p.y) });
+    if (why !== 'time') this.sound('unmask', p.x, p.y, 1);
+  }
+
   catchHuman(h, by) {
     if (h.jailed || h.role !== 'human') return;
+    if (by && by.disguise) this.unmask(by, 'catch');
     const px = h.x, py = h.y;
     // 들고 있던 도구는 그 자리에 떨어진다
     for (const ti of h.carry) {
@@ -604,12 +616,13 @@ export class Match {
     if (t < ab.readyAt) return fail('cooldown');
     if (ab.uses <= 0) return fail('used');
     if (kind === 'lure') {
-      if (!Number.isFinite(tx) || !Number.isFinite(ty)) return fail('target');
-      const d = dist(p.x, p.y, tx, ty);
-      if (d > C.LURE_RANGE) { tx = p.x + (tx - p.x) * C.LURE_RANGE / d; ty = p.y + (ty - p.y) * C.LURE_RANGE / d; }
-      const names = ['pickup', 'door', 'bell', 'whisper'];
-      const name = names[Math.floor(this.rnd() * names.length)];
-      this.sound(name, tx, ty, name === 'bell' ? 0.8 : 1);
+      // 둔갑: 살아 있는 동료 하나의 모습과 이름을 빌린다(숨지 않은 사람 우선)
+      const alive = this.aliveHumans().filter(h => h.hidden === null);
+      const pool = alive.length ? alive : this.humans().filter(h => !h.away);
+      if (!pool.length) return fail('none');
+      const as = pool[Math.floor(this.rnd() * pool.length)];
+      p.disguise = { as: as.id, until: t + C.DISGUISE_S * 1000 };
+      this.ev({ kind: 'disguise', id: p.id, as: as.id, dur: C.DISGUISE_S }, this.toGhosts);
       ab.readyAt = t + C.LURE_COOLDOWN_S * 1000;
     } else if (kind === 'trap') {
       const cands = this.tools.filter(tl => tl.state === 'ground' && !tl.everPicked);
@@ -630,6 +643,37 @@ export class Match {
     } else return fail('none');
     if (!p.bot) this.evTo(p.id, { kind: 'abilityUsed', what: kind });
     return true;
+  }
+
+  // 낚아채기: 창귀가 앞으로 팔을 뻗는다. 손 닿는 거리·부채꼴 안에 사람이 있으면 잡고, 없으면 헛손질(잠깐 못 뻗음)
+  onGrab(id, m = {}) {
+    const p = this.ps.get(id);
+    if (!p || p.role !== 'ghost') return;
+    const yaw = Number.isFinite(+m.yaw) ? +m.yaw : p.yaw;
+    this.grab(p, yaw);
+  }
+  grab(p, yaw = p.yaw) {
+    const t = now();
+    if (this.over || this.inIntro || p.role !== 'ghost' || this.ghostsAsleep) return null;
+    if (t < p.stunUntil || t < p.grabReadyAt) return null;
+    const fx = -Math.sin(yaw), fy = -Math.cos(yaw);
+    const cosMax = Math.cos(C.GRAB_CONE_DEG * Math.PI / 180);
+    let best = null, bd = Infinity;
+    for (const h of this.humans()) {
+      if (h.jailed || h.hidden !== null || h.away) continue;
+      const dx = h.x - p.x, dy = h.y - p.y, d = Math.hypot(dx, dy);
+      if (d > C.GRAB_REACH + C.GRAB_LAG_SLACK) continue;
+      if (d > C.GRAB_NEAR_ANY && (dx * fx + dy * fy) / d < cosMax) continue;
+      if (Math.abs((h.z || 0) - (p.z || 0)) > 1.6) continue;
+      if (M.grabBlocked(p.x, p.y, h.x, h.y, this.col)) continue;
+      if (d < bd) { bd = d; best = h; }
+    }
+    const hit = !!best;
+    this.unmask(p, 'grab');
+    p.grabReadyAt = t + (hit ? C.GRAB_CD_S : C.GRAB_MISS_CD_S) * 1000;
+    this.ev({ kind: 'grab', by: p.id, x: r2(p.x), y: r2(p.y), yaw: r2(yaw), hit: hit ? best.id : null });
+    if (hit) this.catchHuman(best, p);
+    return hit ? best : false;
   }
 
   // 돌 던지기: 화면에서 보여 준 예상 궤도 그대로 포물선으로 날아간다(M.stoneArc를 서버와 화면이 같이 쓴다)
@@ -675,6 +719,7 @@ export class Match {
         g.hitAt = t; g.stunUntil = t + C.STONE_STUN_S * 1000; g.slowUntil = t + (C.STONE_STUN_S + C.STONE_SLOW_S) * 1000;
         if (g.action) { if (!g.bot) this.evTo(g.id, { kind: 'actionFail', what: g.action.kind, why: 'hit' }); g.action = null; }
         this.ev({ kind: 'stoneHit', sid: f.sid, by: f.by, gid: g.id, x: r2(hit.x), y: r2(hit.y), h: r2(hit.h) });
+        this.unmask(g, 'stone');
         this.sound('stoneHit', hit.x, hit.y, 1);
         this.lastNoise = { x: hit.x, y: hit.y, at: t, kind: 'stone' };
         this.flying.splice(k, 1);
@@ -765,6 +810,8 @@ export class Match {
 
     // 사보타지
     this.updateSabotage(dt, t);
+    // 둔갑 시간 끝
+    for (const g of this.ghosts()) if (g.disguise && (t >= g.disguise.until || this.ps.get(g.disguise.as)?.away)) this.unmask(g, 'time');
 
     // 물건 지키기 막기
     if (!asleep && C.TOOL_GUARD_S > 0) this.updateToolGuard(dt);
@@ -847,6 +894,14 @@ export class Match {
       if (p.crouch) e.cr = 1;
       if (p.role === 'ghost' && t < p.slowUntil) e.hit = t < p.stunUntil ? 2 : 1;
       if (!concealed || p.id === id) { e.x = r2(p.x); e.y = r2(p.y); }
+      // 둔갑한 창귀: 사람에게는 창귀 자리를 비우고, 'dg_' 아이디로 등불 든 동료(빌린 이름)를 따로 보낸다
+      if (p.disguise && !viewerGhost && p.id !== id) {
+        delete e.x; delete e.y;
+        players.push(e);
+        players.push({ id: 'dg_' + p.id, r: 0, as: p.disguise.as, yaw: r2(p.yaw), pi: 0, run: p.run ? 1 : 0, x: r2(p.x), y: r2(p.y) });
+        continue;
+      }
+      if (p.disguise) e.dg = 1;
       players.push(e);
     }
     const s = {
@@ -879,6 +934,8 @@ export class Match {
       if (me.role === 'ghost') {
         if (me.ability) m.ab = { k: me.ability.kind, cd: Math.max(0, (me.ability.readyAt - t) / 1000), u: me.ability.uses === Infinity ? -1 : me.ability.uses };
         m.sab = { cd: Math.max(0, (this.sab.readyAt - t) / 1000) };
+        m.grab = Math.max(0, Math.round((me.grabReadyAt - t) / 100) / 10);
+        if (me.disguise) m.dg = Math.max(0, Math.round((me.disguise.until - t) / 100) / 10);
         for (const k of C.SABOTAGES) m.sab[k] = C.SAB_USES[k] - this.sab.used[k];
         m.left = this.aliveHumans().length;
         if (t < me.slowUntil) { m.slow = Math.round((me.slowUntil - t) / 100) / 10; m.stun = Math.max(0, Math.round((me.stunUntil - t) / 100) / 10); }

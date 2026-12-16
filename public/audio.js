@@ -686,6 +686,32 @@ export class AudioEngine {
       s.connect(f).connect(g).connect(o); s.start(t + dt, Math.random(), 0.2);
     }
   }
+  // 둔갑이 풀림: 사람 목소리 같던 떨림이 낮고 쉰 소리로 꺾인다
+  s_unmask(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const o = ctx.createOscillator(); o.type = 'sawtooth';
+    o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(70, t + 0.9);
+    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(300, t + 0.9);
+    const g = ctx.createGain(); this.env(g, t, 0.02, 0.35, 0.9);
+    o.connect(f).connect(g).connect(this.out(pos, gain)); o.start(t); o.stop(t + 1.1);
+    const s = this.noiseSrc();
+    const nf = ctx.createBiquadFilter(); nf.type = 'bandpass'; nf.frequency.value = 1400; nf.Q.value = 0.9;
+    const ng = ctx.createGain(); this.env(ng, t, 0.01, 0.25, 0.7);
+    s.connect(nf).connect(ng).connect(this.out(pos, gain)); s.start(t, Math.random(), 0.8);
+  }
+  // 낚아채기: 천이 확 찢어지듯 지나가는 바람 소리와 낮은 툭
+  s_grab(pos, gain) {
+    const ctx = this.ctx, t = ctx.currentTime;
+    const s = this.noiseSrc();
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.4;
+    f.frequency.setValueAtTime(600, t); f.frequency.exponentialRampToValueAtTime(2400, t + 0.12); f.frequency.exponentialRampToValueAtTime(500, t + 0.32);
+    const g = ctx.createGain(); this.env(g, t, 0.02, 0.55, 0.3);
+    s.connect(f).connect(g).connect(this.out(pos, gain)); s.start(t, Math.random(), 0.4);
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(90, t + 0.1); o.frequency.exponentialRampToValueAtTime(50, t + 0.4);
+    const g2 = ctx.createGain(); this.env(g2, t + 0.1, 0.01, 0.3, 0.3);
+    o.connect(g2).connect(this.out(pos, gain)); o.start(t + 0.1); o.stop(t + 0.5);
+  }
   // 속삭임: 대역 통과 노이즈에 들쭉날쭉한 크기
   s_whisper(pos, gain) {
     const ctx = this.ctx, t = ctx.currentTime;
