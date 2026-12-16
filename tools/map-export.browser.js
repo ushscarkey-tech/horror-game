@@ -393,7 +393,7 @@ function buildSvg(M, S, inst, A) {
   for (const l of S.lamps) out.push(`<circle cx="${l.x}" cy="${l.y}" r="${l.light_radius}" fill="rgba(255,170,60,.06)" stroke="rgba(220,130,30,.4)" stroke-width=".05"/><circle cx="${l.x}" cy="${l.y}" r=".45" fill="#ffa030" stroke="#7a3a00" stroke-width=".08"/>` + T(l.x, l.y - 0.7, `${l.id} 등불 h${l.lantern_height}`, 0.55, { weight: 700, fill: '#7a3a00' }));
   for (const e of S.herb_spots) out.push(`<path d="M ${e.x} ${e.y - 0.5} L ${e.x + 0.4} ${e.y + 0.3} L ${e.x - 0.4} ${e.y + 0.3} Z" fill="#3aa060"/>` + T(e.x, e.y + 1.1, `${e.id} 약초`, 0.5, { fill: '#1a6a30' }));
   const tc = { siru: '#8a3a90', soegarak: '#3a5a9a', dol: '#5a5a5a', maesil: '#2a8a4a', ssal: '#b08a20' };
-  for (const t of S.tools) t.spots.forEach((s, k) => out.push(`<rect x="${s.x - 0.35}" y="${s.y - 0.35}" width=".7" height=".7" fill="${tc[t.key]}" transform="rotate(45 ${s.x} ${s.y})"/>` + T(s.x, s.y + 1.1, `${t.ko} ${'①②③'[k]}${s.default ? ' 기본' : ''}`, 0.5, { fill: tc[t.key], weight: 700 })));
+  for (const t of S.tools) t.spots.forEach((s, k) => out.push(`<rect x="${s.x - 0.35}" y="${s.y - 0.35}" width=".7" height=".7" fill="${tc[t.key]}" transform="rotate(45 ${s.x} ${s.y})"/>` + T(s.x, s.y + 1.1, `${t.ko} ${'①②③④⑤⑥'[k]}${s.default ? ' 기본' : ''}`, 0.5, { fill: tc[t.key], weight: 700 })));
   // 충돌체(빨간 점선)
   const C = S.colliders;
   out.push('<g id="colliders">' + C.circles.map(c => `<circle cx="${f(c.x)}" cy="${f(c.y)}" r="${f(c.r)}" class="col"/>`).join('') + C.rects.map(r => `<rect x="${r.x0}" y="${r.y0}" width="${f(r.x1 - r.x0)}" height="${f(r.y1 - r.y0)}" class="col"/>`).join('') + '</g>');

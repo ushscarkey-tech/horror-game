@@ -72,14 +72,15 @@ export const CONFIG = {
   RITUAL_RADIUS: 5,
   RITUAL_HOLD_S: 8,
   RITUAL_DECAY_PER_S: 0.5,     // 인원이 모자랄 때 줄어드는 속도(초당)
-  TOOL_MIN_GAP: 35,
-  TOOL_FROM_HUMAN_START: 30,
-  TOOL_FROM_GHOST_START: 25,
-  TOOL_PICK_TRIES: 200,
-  // 위 조건으로는 후보지 조합이 하나도 안 나온다. 켜 두면 아래 순서로 조건을 줄여 다시 뽑는다.
-  // [도구끼리, 사람 시작에서, 창귀 시작에서]. 끄면 기획서대로 항상 첫 번째 후보지.
+  // 도구 자리 조건(m). 기획서는 35/30/25였지만 그러면 맞는 조합이 거의 없어 매판 같은 자리만 나왔다.
+  // 지금 후보지(도구마다 6곳)로 25/20/20이면 맞는 조합이 1350가지다.
+  TOOL_MIN_GAP: 25,
+  TOOL_FROM_HUMAN_START: 20,
+  TOOL_FROM_GHOST_START: 20,
+  // 위 조건에 맞는 조합이 없으면 아래 순서로 조건을 줄여 다시 뽑는다.
+  // [도구끼리, 사람 시작에서, 창귀 시작에서]. 끄면 항상 첫 번째 후보지.
   TOOL_RELAX: true,
-  TOOL_RELAX_LEVELS: [[30, 30, 25], [25, 30, 25], [25, 25, 25], [25, 20, 20], [20, 20, 20]],
+  TOOL_RELAX_LEVELS: [[20, 20, 20], [15, 15, 15]],
   TOOL_GLOW_DIST: 6,
   CLUE_RADIUS: 2,
 

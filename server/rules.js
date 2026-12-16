@@ -18,27 +18,49 @@ export function shuffle(arr, rnd) {
 }
 
 // 도구 위치 뽑기(4번 "도구 위치 무작위")
-// 기획서 조건(35/30/25m)은 지금 후보지로는 만족하는 조합이 하나도 없다.
-// 그래서 TOOL_RELAX가 켜져 있으면 조건을 단계적으로 줄여 가며 다시 뽑고, 끝까지 안 되면 첫 번째 후보지를 쓴다.
-export function pickToolSpots(rnd) {
-  const humans = Array.from({ length: 10 }, (_, i) => M.humanStart(i));
-  const ok = (sel, gap, fromH, fromG) => {
-    for (let i = 0; i < sel.length; i++) {
-      const [x, y] = sel[i];
-      for (const [hx, hy] of humans) if (dist(x, y, hx, hy) < fromH) return false;
-      for (const [gx, gy] of M.GHOST_STARTS) if (dist(x, y, gx, gy) < fromG) return false;
-      for (let j = 0; j < i; j++) if (dist(x, y, sel[j][0], sel[j][1]) < gap) return false;
-    }
-    return true;
+// 거리 조건(도구끼리, 사람 시작점에서, 창귀 시작점에서)을 만족하는 조합을 모두 구해 두고,
+// 도구 순서를 섞어 하나씩 고른다. 도구마다 "아직 맞는 조합이 남는 자리" 중에서 고르게 뽑으므로
+// 특정 자리만 계속 나오지 않는다. 맞는 조합이 없으면 TOOL_RELAX_LEVELS 순서로 조건을 줄이고,
+// 끝까지 없으면 첫 번째 후보지를 쓴다.
+const validToolCombos = (() => {
+  const cache = new Map();
+  return (gap, fromH, fromG) => {
+    const key = gap + '/' + fromH + '/' + fromG;
+    if (cache.has(key)) return cache.get(key);
+    const humans = Array.from({ length: 10 }, (_, i) => M.humanStart(i));
+    const spotOk = ([x, y]) => humans.every(([hx, hy]) => dist(x, y, hx, hy) >= fromH)
+      && M.GHOST_STARTS.every(([gx, gy]) => dist(x, y, gx, gy) >= fromG);
+    const out = [];
+    const walk = (i, idx) => {
+      if (i === M.TOOLS.length) { out.push(idx.slice()); return; }
+      M.TOOLS[i].spots.forEach((sp, k) => {
+        if (!spotOk(sp)) return;
+        for (let j = 0; j < i; j++) {
+          const o = M.TOOLS[j].spots[idx[j]];
+          if (dist(sp[0], sp[1], o[0], o[1]) < gap) return;
+        }
+        idx.push(k); walk(i + 1, idx); idx.pop();
+      });
+    };
+    walk(0, []);
+    cache.set(key, out);
+    return out;
   };
+})();
+
+export function pickToolSpots(rnd) {
   const levels = [[C.TOOL_MIN_GAP, C.TOOL_FROM_HUMAN_START, C.TOOL_FROM_GHOST_START]];
   if (C.TOOL_RELAX) levels.push(...C.TOOL_RELAX_LEVELS);
   for (const [gap, fromH, fromG] of levels) {
-    for (let t = 0; t < C.TOOL_PICK_TRIES; t++) {
-      const idx = M.TOOLS.map(() => Math.floor(rnd() * 3));
-      const sel = M.TOOLS.map((tool, i) => tool.spots[idx[i]]);
-      if (ok(sel, gap, fromH, fromG)) return idx;
+    let pool = validToolCombos(gap, fromH, fromG);
+    if (!pool.length) continue;
+    const order = shuffle(M.TOOLS.map((_, i) => i), rnd);
+    for (const t of order) {
+      const ks = [...new Set(pool.map(c => c[t]))];
+      const k = ks[Math.floor(rnd() * ks.length)];
+      pool = pool.filter(c => c[t] === k);
     }
+    return pool[0].slice();
   }
   return M.TOOLS.map(() => 0);
 }
