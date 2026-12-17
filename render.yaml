@@ -9,6 +9,10 @@ services:
     startCommand: npm start
     healthCheckPath: /health
     autoDeploy: true
+    # Godot 소스(godot/)만 바뀐 커밋은 서버를 다시 배포하지 않는다(판 도중 끊기지 않게)
+    buildFilter:
+      ignoredPaths:
+        - godot/**
     envVars:
       - key: NODE_VERSION
         value: "22"

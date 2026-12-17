@@ -2,7 +2,7 @@
 // 서버 권한이다. 클라이언트는 위치와 요청만 보낸다.
 
 import { CONFIG as C } from './config.js';
-import * as M from './map.js';
+import * as MAPS from './map.js';
 import { updateBot } from './bots.js';
 
 const now = () => Date.now();
@@ -24,8 +24,8 @@ export function shuffle(arr, rnd) {
 // 끝까지 없으면 첫 번째 후보지를 쓴다.
 const validToolCombos = (() => {
   const cache = new Map();
-  return (gap, fromH, fromG) => {
-    const key = gap + '/' + fromH + '/' + fromG;
+  return (M, gap, fromH, fromG) => {
+    const key = M.MAP_SIZE + '/' + gap + '/' + fromH + '/' + fromG;
     if (cache.has(key)) return cache.get(key);
     const humans = Array.from({ length: 10 }, (_, i) => M.humanStart(i));
     const spotOk = ([x, y]) => humans.every(([hx, hy]) => dist(x, y, hx, hy) >= fromH)
@@ -48,11 +48,13 @@ const validToolCombos = (() => {
   };
 })();
 
-export function pickToolSpots(rnd) {
+// 거리 조건은 120m 맵 기준이라 큰 맵에서는 배율만큼 늘린다.
+export function pickToolSpots(rnd, M = MAPS.getMap(MAPS.BASE_SIZE)) {
   const levels = [[C.TOOL_MIN_GAP, C.TOOL_FROM_HUMAN_START, C.TOOL_FROM_GHOST_START]];
   if (C.TOOL_RELAX) levels.push(...C.TOOL_RELAX_LEVELS);
-  for (const [gap, fromH, fromG] of levels) {
-    let pool = validToolCombos(gap, fromH, fromG);
+  for (const lv of levels) {
+    const [gap, fromH, fromG] = lv.map(v => v * M.SCALE);
+    let pool = validToolCombos(M, gap, fromH, fromG);
     if (!pool.length) continue;
     const order = shuffle(M.TOOLS.map((_, i) => i), rnd);
     for (const t of order) {
@@ -71,8 +73,13 @@ export class Match {
     this.room = room;
     this.io = io; // { send(id,msg), broadcast(msg, filterFn) }
     this.seed = settings.seed >>> 0;
-    this.rnd = M.mulberry32(this.seed ^ 0xa5a5a5a5);
-    this.col = M.buildColliders(this.seed);
+    // 맵 크기: 'auto'면 봇까지 합친 인원으로 고른다
+    const nReal = players.length;
+    const nAll = settings.bots ? nReal + Math.max(1, Math.min(C.GHOST_CHOICES.at(-1), settings.ghosts === 'auto' ? C.ghostCountAuto(nReal + 1) : Number(settings.ghosts))) : nReal;
+    this.mapSize = settings.mapSize == null || settings.mapSize === 'auto' ? MAPS.autoMapSize(nAll, C.MAP_AREA_PER_PLAYER) : MAPS.normMapSize(settings.mapSize);
+    this.M = MAPS.getMap(this.mapSize);
+    this.rnd = MAPS.mulberry32(this.seed ^ 0xa5a5a5a5);
+    this.col = this.M.buildColliders(this.seed);
     this.duration = settings.duration;
     this.ghostDelay = C.GHOST_DELAY_CHOICES.includes(Number(settings.ghostDelay)) ? Number(settings.ghostDelay) : C.GHOST_DELAY_S;
     // 시작 전 이야기 시간. 이 동안은 시계가 돌지 않고 아무도 움직이지 않는다.
@@ -102,7 +109,7 @@ export class Match {
     let gi = 0, hi = 0;
     const humanOrder = shuffle(real.filter(p => !ghostIds.includes(p.id)).map(p => p.id), this.rnd);
     const mk = (id, name, role, bot) => {
-      const st = role === 'ghost' ? M.ghostStart(gi) : M.humanStart(hi);
+      const st = role === 'ghost' ? this.M.ghostStart(gi) : this.M.humanStart(hi);
       const p = {
         id, name, role, bot,
         x: st[0], y: st[1], yaw: role === 'ghost' ? Math.PI : 0, pitch: 0, run: false,
@@ -134,8 +141,8 @@ export class Match {
     for (const id of humanOrder) mk(id, real.find(p => p.id === id).name, 'human', false);
 
     // ---- 도구
-    const idx = pickToolSpots(this.rnd);
-    this.tools = M.TOOLS.map((t, i) => ({
+    const idx = pickToolSpots(this.rnd, this.M);
+    this.tools = this.M.TOOLS.map((t, i) => ({
       i, key: t.key, spot: idx[i], x: t.spots[idx[i]][0], y: t.spots[idx[i]][1],
       state: 'ground', by: null, everPicked: false, guard: 0, warned: false,
     }));
@@ -145,7 +152,7 @@ export class Match {
     this.clueRead = false;
 
     // ---- 등불(장식, 늘 켜짐)과 사보타지
-    this.lamps = M.LAMPS.map(() => true);
+    this.lamps = this.M.LAMPS.map(() => true);
     this.sab = {
       readyAt: 0, used: { geumjul: 0, fog: 0, wisp: 0 },
       geumjul: null,   // { until, prog }
@@ -177,6 +184,7 @@ export class Match {
       role: me ? me.role : 'spectator',
       ability: me && me.ability ? me.ability.kind : null,
       seed: this.seed,
+      mapSize: this.mapSize,
       duration: this.duration,
       elapsed: this.elapsed,
       intro: Math.max(0, (this.introUntil - now()) / 1000),
@@ -246,7 +254,7 @@ export class Match {
       this.teleport(p, p.x, p.y);
       return;
     }
-    if (p.jailed) [x, y] = M.clampJail(x, y, C.PLAYER_RADIUS);
+    if (p.jailed) [x, y] = this.M.clampJail(x, y, C.PLAYER_RADIUS);
     if (p.role === 'ghost' && C.GHOST_JAIL_KEEPOUT > 0) {
       const d = Math.min(...M.CAVES.map(c => dist(x, y, c.rescue.x, c.rescue.y)));
       if (d < C.GHOST_JAIL_KEEPOUT) { this.teleport(p, p.x, p.y); return; }
@@ -256,7 +264,7 @@ export class Match {
   }
 
   checkPhase(p) {
-    const inside = M.inWallish(p.x, p.y, this.col);
+    const inside = this.M.inWallish(p.x, p.y, this.col);
     if (inside && !p.phase.inside) {
       const t = now();
       p.phase.level = (t - p.phase.last < C.PHASE_WINDOW_S * 1000) ? Math.min(C.PHASE_MAX_LEVEL, p.phase.level + 1) : 1;
@@ -290,7 +298,7 @@ export class Match {
 
     if (kind === 'hide') {
       if (!H) return;
-      const s = M.HIDING_SPOTS[iid | 0];
+      const s = this.M.HIDING_SPOTS[iid | 0];
       if (!s || dist(p.x, p.y, s.x, s.y) > C.HIDE_RADIUS + 0.6) return fail('far');
       for (const q of this.ps.values()) if (q.hidden === s.id) return fail('taken');
       p.action = null;
@@ -304,13 +312,13 @@ export class Match {
       if (!H || !p.jailed) return;
       if (now() < p.signalReadyAt) return fail('cooldown');
       p.signalReadyAt = now() + C.SIGNAL_COOLDOWN_S * 1000;
-      const cv = M.nearestCave(p.x, p.y);
+      const cv = this.M.nearestCave(p.x, p.y);
       this.ev({ kind: 'signal', x: cv.x, y: cv.y, cave: cv.id, by: p.id }, this.toHumans);
       this.sound('bell', cv.rescue.x, cv.rescue.y, 0.8);
       return;
     }
     if (kind === 'clue') {
-      if (!H || dist(p.x, p.y, M.CLUE.x, M.CLUE.y) > C.CLUE_RADIUS + 0.6) return;
+      if (!H || dist(p.x, p.y, this.M.CLUE.x, this.M.CLUE.y) > C.CLUE_RADIUS + 0.6) return;
       if (!this.clueRead) { this.clueRead = true; this.ev({ kind: 'clue', by: p.id }, this.toHumans); }
       else this.evTo(id, { kind: 'clue', by: p.id, again: true });
       return;
@@ -346,20 +354,20 @@ export class Match {
         return t && t.state === 'ground' && dist(p.x, p.y, t.x, t.y) <= C.PICKUP_RADIUS + slack;
       }
       case 'place':
-        return p.carry.length > 0 && dist(p.x, p.y, M.SHRINE.x, M.SHRINE.y) <= C.PLACE_RADIUS + slack;
+        return p.carry.length > 0 && dist(p.x, p.y, this.M.SHRINE.x, this.M.SHRINE.y) <= C.PLACE_RADIUS + slack;
       case 'ritual':
-        return this.ritualOpen && dist(p.x, p.y, M.SHRINE.x, M.SHRINE.y) <= C.RITUAL_RADIUS + slack;
+        return this.ritualOpen && dist(p.x, p.y, this.M.SHRINE.x, this.M.SHRINE.y) <= C.RITUAL_RADIUS + slack;
       case 'rescue': {
         // 서 있는 굴 입구에 그 굴에 갇힌 사람이 있어야 한다
-        const cv = M.CAVES.find(c => dist(p.x, p.y, c.rescue.x, c.rescue.y) <= c.rescue.r + slack);
-        return !!cv && this.humans().some(q => q.jailed && !q.away && M.nearestCave(q.x, q.y) === cv);
+        const cv = this.M.CAVES.find(c => dist(p.x, p.y, c.rescue.x, c.rescue.y) <= c.rescue.r + slack);
+        return !!cv && this.humans().some(q => q.jailed && !q.away && this.M.nearestCave(q.x, q.y) === cv);
       }
       case 'geumjul': {
-        const g = M.GEUMJUL[iid | 0];
+        const g = this.M.GEUMJUL[iid | 0];
         return !!this.sab.geumjul && !!g && dist(p.x, p.y, g.x, g.y) <= C.GEUMJUL_RADIUS + slack;
       }
       case 'search': {
-        const s = M.HIDING_SPOTS[iid | 0];
+        const s = this.M.HIDING_SPOTS[iid | 0];
         return s && dist(p.x, p.y, s.x, s.y) <= C.SEARCH_RADIUS + slack;
       }
     }
@@ -383,12 +391,12 @@ export class Match {
         for (const ti of p.carry) {
           const t = this.tools[ti];
           t.state = 'placed'; t.by = null;
-          t.x = M.SHRINE.x; t.y = M.SHRINE.y;
+          t.x = this.M.SHRINE.x; t.y = this.M.SHRINE.y;
           this.stats.placed++;
           this.ev({ kind: 'placed', tool: ti, by: p.id });
         }
         p.carry = [];
-        this.sound('place', M.SHRINE.x, M.SHRINE.y, 0.8);
+        this.sound('place', this.M.SHRINE.x, this.M.SHRINE.y, 0.8);
         if (!this.ritualOpen && this.tools.every(t => t.state === 'placed')) {
           this.ritualOpen = true;
           this.ev({ kind: 'ritualOpen' });
@@ -397,8 +405,8 @@ export class Match {
       }
       case 'rescue': {
         // 구하는 사람이 서 있는 굴에서, 먼저 갇힌 사람부터 한 명
-        const cv = M.CAVES.reduce((b, c) => (dist(p.x, p.y, c.rescue.x, c.rescue.y) < dist(p.x, p.y, b.rescue.x, b.rescue.y) ? c : b));
-        const jailed = this.humans().filter(q => q.jailed && !q.away && M.nearestCave(q.x, q.y) === cv).sort((a, b) => a.jailedAt - b.jailedAt);
+        const cv = this.M.CAVES.reduce((b, c) => (dist(p.x, p.y, c.rescue.x, c.rescue.y) < dist(p.x, p.y, b.rescue.x, b.rescue.y) ? c : b));
+        const jailed = this.humans().filter(q => q.jailed && !q.away && this.M.nearestCave(q.x, q.y) === cv).sort((a, b) => a.jailedAt - b.jailedAt);
         const q = jailed[0];
         if (q) {
           q.jailed = false;
@@ -411,7 +419,7 @@ export class Match {
         break;
       }
       case 'search': {
-        const s = M.HIDING_SPOTS[a.id | 0];
+        const s = this.M.HIDING_SPOTS[a.id | 0];
         this.sound('rustle', s.x, s.y, 0.9);
         const victim = [...this.ps.values()].find(q => q.hidden === s.id);
         if (victim) this.catchHuman(victim, p);
@@ -444,7 +452,7 @@ export class Match {
   // 도깨비불 자리: 이번 판에 안 쓰인 도구 후보지 중 진짜 도구와 떨어진 곳
   wispSpots() {
     const cands = [];
-    M.TOOLS.forEach((tool, i) => tool.spots.forEach((sp, k) => { if (k !== this.tools[i].spot) cands.push(sp); }));
+    this.M.TOOLS.forEach((tool, i) => tool.spots.forEach((sp, k) => { if (k !== this.tools[i].spot) cands.push(sp); }));
     const far = cands.filter(([x, y]) => this.tools.every(tl => tl.state !== 'ground' || dist(x, y, tl.x, tl.y) > 12));
     return shuffle(far.length >= C.WISP_COUNT ? far : cands, this.rnd).slice(0, C.WISP_COUNT);
   }
@@ -453,8 +461,8 @@ export class Match {
     const t = now();
     if (key === 'geumjul') {
       this.sab.geumjul = { until: t + C.GEUMJUL_S * 1000, prog: 0 };
-      this.sound('ropeSnap', M.GEUMJUL[0].x, M.GEUMJUL[0].y, 1);
-      this.sound('ropeSnap', M.GEUMJUL[1].x, M.GEUMJUL[1].y, 1);
+      this.sound('ropeSnap', this.M.GEUMJUL[0].x, this.M.GEUMJUL[0].y, 1);
+      this.sound('ropeSnap', this.M.GEUMJUL[1].x, this.M.GEUMJUL[1].y, 1);
     } else if (key === 'fog') {
       this.sab.fogUntil = t + C.FOG_S * 1000;
       this.ev({ kind: 'sound', name: 'fogRoll', gain: 0.8 });
@@ -472,7 +480,7 @@ export class Match {
     if (placed.length) {
       const tl = placed[Math.floor(this.rnd() * placed.length)];
       tl.state = 'ground'; tl.by = null; tl.everPicked = true;
-      [tl.x, tl.y] = M.TOOLS[tl.i].spots[tl.spot];
+      [tl.x, tl.y] = this.M.TOOLS[tl.i].spots[tl.spot];
       this.stats.placed = Math.max(0, this.stats.placed - 1);
       this.ritualOpen = false; this.ritual = 0;
       for (const h of this.humans()) if (h.action && h.action.kind === 'ritual') h.action = null;
@@ -487,14 +495,14 @@ export class Match {
     const g = this.sab.geumjul;
     if (g) {
       const alive = this.aliveHumans().filter(h => h.hidden === null);
-      const held = M.GEUMJUL.map(sp => alive.some(h => h.action && h.action.kind === 'geumjul' && (h.action.id | 0) === sp.id));
+      const held = this.M.GEUMJUL.map(sp => alive.some(h => h.action && h.action.kind === 'geumjul' && (h.action.id | 0) === sp.id));
       const ok = alive.length >= 2 ? held.every(Boolean) : held.some(Boolean);
       if (ok) g.prog += dt; else g.prog = Math.max(0, g.prog - dt * 0.5);
       if (g.prog >= C.GEUMJUL_HOLD_S) {
         this.sab.geumjul = null;
         for (const h of this.humans()) if (h.action && h.action.kind === 'geumjul') { h.action = null; if (!h.bot) this.evTo(h.id, { kind: 'actionDone', what: 'geumjul' }); }
         this.ev({ kind: 'sabResolved', sab: 'geumjul' });
-        this.sound('bell', M.GEUMJUL[0].x, M.GEUMJUL[0].y, 0.5);
+        this.sound('bell', this.M.GEUMJUL[0].x, this.M.GEUMJUL[0].y, 0.5);
       } else if (t >= g.until) this.failGeumjul();
     }
     if (this.sab.fogUntil && t >= this.sab.fogUntil) { this.sab.fogUntil = 0; this.ev({ kind: 'sabResolved', sab: 'fog' }); }
@@ -522,11 +530,11 @@ export class Match {
   fleeTool(tl, gs) {
     const ox = tl.x, oy = tl.y;
     const gd = ([x, y]) => (gs.length ? Math.min(...gs.map(g => dist(x, y, g.x, g.y))) : Infinity);
-    const opts = M.TOOLS[tl.i].spots.map((sp, k) => ({ k, sp, g: gd(sp) }))
-      .filter(o => dist(o.sp[0], o.sp[1], ox, oy) >= C.TOOL_GUARD_MOVE_MIN);
+    const opts = this.M.TOOLS[tl.i].spots.map((sp, k) => ({ k, sp, g: gd(sp) }))
+      .filter(o => dist(o.sp[0], o.sp[1], ox, oy) >= C.TOOL_GUARD_MOVE_MIN * this.M.SCALE);
     tl.guard = 0; tl.warned = false;
     if (!opts.length) return;
-    const far = opts.filter(o => o.g >= C.TOOL_GUARD_MOVE_MIN);
+    const far = opts.filter(o => o.g >= C.TOOL_GUARD_MOVE_MIN * this.M.SCALE);
     const pick = far.length ? far[Math.floor(this.rnd() * far.length)] : opts.reduce((a, b) => (b.g > a.g ? b : a));
     tl.spot = pick.k;
     [tl.x, tl.y] = pick.sp;
@@ -552,16 +560,16 @@ export class Match {
       const t = this.tools[ti];
       t.state = 'ground'; t.by = null;
       t.x = px + (this.rnd() - 0.5) * 1.2; t.y = py + (this.rnd() - 0.5) * 1.2;
-      [t.x, t.y] = M.resolveMove(t.x, t.y, 0.4, this.col, false);
+      [t.x, t.y] = this.M.resolveMove(t.x, t.y, 0.4, this.col, false);
     }
     h.carry = [];
     h.action = null;
     h.hidden = null; h.hidePrev = null;
     h.jailed = true; h.jailedAt = now();
     // 갇힌 사람이 적은 굴로 나눠 넣는다(같으면 번갈아)
-    const counts = M.CAVES.map(c => this.humans().filter(q => q !== h && q.jailed && !q.away && M.nearestCave(q.x, q.y) === c).length);
+    const counts = this.M.CAVES.map(c => this.humans().filter(q => q !== h && q.jailed && !q.away && this.M.nearestCave(q.x, q.y) === c).length);
     const min = Math.min(...counts);
-    const opts = M.CAVES.filter((c, i) => counts[i] === min);
+    const opts = this.M.CAVES.filter((c, i) => counts[i] === min);
     const cv = opts.length > 1 ? opts[this.stats.catches % opts.length] : opts[0];
     const a = this.rnd() * Math.PI * 2, rr = this.rnd() * 1.5;
     this.teleport(h, cv.x + Math.cos(a) * rr, cv.y + Math.sin(a) * rr);
@@ -628,9 +636,9 @@ export class Match {
       const cands = this.tools.filter(tl => tl.state === 'ground' && !tl.everPicked);
       if (!cands.length) return fail('noTool');
       const tl = cands[Math.floor(this.rnd() * cands.length)];
-      const others = M.TOOLS[tl.i].spots.map((_, i) => i).filter(i => i !== tl.spot);
+      const others = this.M.TOOLS[tl.i].spots.map((_, i) => i).filter(i => i !== tl.spot);
       tl.spot = others[Math.floor(this.rnd() * others.length)];
-      [tl.x, tl.y] = M.TOOLS[tl.i].spots[tl.spot];
+      [tl.x, tl.y] = this.M.TOOLS[tl.i].spots[tl.spot];
       ab.readyAt = t + C.TRAP_COOLDOWN_S * 1000;
       ab.uses--;
       this.ev({ kind: 'trapDone', tool: tl.i }, this.toGhosts);
@@ -665,7 +673,7 @@ export class Match {
       if (d > reach) continue;
       if (d > C.GRAB_NEAR_ANY && (dx * fx + dy * fy) / d < cosMax) continue;
       if (Math.abs((h.z || 0) - (p.z || 0)) > 1.6) continue;
-      if (M.grabBlocked(p.x, p.y, h.x, h.y, this.col)) continue;
+      if (this.M.grabBlocked(p.x, p.y, h.x, h.y, this.col)) continue;
       if (d < bd) { bd = d; best = h; }
     }
     const hit = !!best;
@@ -676,7 +684,7 @@ export class Match {
     return hit ? best : false;
   }
 
-  // 돌 던지기: 화면에서 보여 준 예상 궤도 그대로 포물선으로 날아간다(M.stoneArc를 서버와 화면이 같이 쓴다)
+  // 돌 던지기: 화면에서 보여 준 예상 궤도 그대로 포물선으로 날아간다(this.M.stoneArc를 서버와 화면이 같이 쓴다)
   onThrow(id, m = {}) {
     const p = this.ps.get(id);
     const t = now();
@@ -690,8 +698,8 @@ export class Match {
     const pitch = Number.isFinite(+m.pitch) ? Math.max(-1.45, Math.min(1.45, +m.pitch)) : p.pitch;
     const eye0 = (p.crouch ? C.EYE_HEIGHT_CROUCH : C.EYE_HEIGHT) + (p.z || 0);
     const eye = Number.isFinite(+m.eye) ? Math.max(C.EYE_HEIGHT_CROUCH, Math.min(C.EYE_HEIGHT + 1.6, +m.eye)) : eye0;
-    const L = M.stoneLaunch(x, y, eye, yaw, pitch);
-    const arc = M.stoneArc(L, this.col);
+    const L = this.M.stoneLaunch(x, y, eye, yaw, pitch);
+    const arc = this.M.stoneArc(L, this.col);
     const sid = ++this.stoneSeq;
     this.flying.push({ sid, by: p.id, arc, t0: t, i: 1 });
     this.ev({ kind: 'stone', sid, by: p.id, L });
@@ -710,7 +718,7 @@ export class Match {
         const [x, y, h] = pts[f.i];
         for (const g of this.ghosts()) {
           if (g.away) continue;
-          if (dist(x, y, g.x, g.y) <= M.STONE.ghostR && h <= M.STONE.ghostH + (g.z || 0)) { hit = { g, x, y, h }; break; }
+          if (dist(x, y, g.x, g.y) <= this.M.STONE.ghostR && h <= this.M.STONE.ghostH + (g.z || 0)) { hit = { g, x, y, h }; break; }
         }
         f.i++;
       }
@@ -774,6 +782,7 @@ export class Match {
     if (this.wasAsleep && !asleep) this.ev({ kind: 'ghostsWake' });
     this.wasAsleep = asleep;
     // 봇
+    this.tickNo = (this.tickNo || 0) + 1;
     if (!asleep) for (const p of this.ps.values()) if (p.bot) updateBot(this, p, dt);
     if (this.flying.length) this.updateStones(t);
 
@@ -821,7 +830,7 @@ export class Match {
       for (const h of this.humans()) {
         if (h.jailed && t - h.jailedAt > C.JAILED_TURN_GHOST_S * 1000) {
           h.role = 'ghost'; h.jailed = false; h.ability = null;
-          const st = M.ghostStart(0);
+          const st = this.M.ghostStart(0);
           this.teleport(h, st[0], st[1]);
           this.ev({ kind: 'roleChange', id: h.id, role: 'ghost' });
         }
@@ -850,7 +859,7 @@ export class Match {
     const g = this.sab.geumjul;
     const out = {};
     if (g) {
-      const held = M.GEUMJUL.map(sp => this.aliveHumans().some(h => h.action && h.action.kind === 'geumjul' && (h.action.id | 0) === sp.id) ? 1 : 0);
+      const held = this.M.GEUMJUL.map(sp => this.aliveHumans().some(h => h.action && h.action.kind === 'geumjul' && (h.action.id | 0) === sp.id) ? 1 : 0);
       out.gj = [Math.max(0, Math.round((g.until - t) / 100) / 10), Math.round((g.prog / C.GEUMJUL_HOLD_S) * 100) / 100, held[0], held[1]];
     }
     if (t < this.sab.fogUntil) out.fog = Math.round((this.sab.fogUntil - t) / 100) / 10;

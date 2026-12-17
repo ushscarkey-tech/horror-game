@@ -10,6 +10,7 @@ import { Ash } from './ash.js';
 import { ui } from './ui.js';
 import { t, applyStatic, toggleLang, onLang, setVar, setLang, getLang } from './i18n.js';
 import { CONFIG as C } from '/shared/config.js';
+import { autoMapSize } from '/shared/map.js';
 
 const $ = ui.$;
 const params = new URLSearchParams(location.search);
@@ -255,6 +256,27 @@ function fillMax() {
 }
 fillMax();
 onLang(fillMax);
+// 맵 크기: 로비(방장)와 혼자 연습(시작 화면)
+const mapSel = $('setMapSize'), practiceMapSel = $('practiceMap');
+function fillMapSize() {
+  const n = room ? room.players.filter(p => p.connected).length + (room.settings.bots ? 1 : 0) : 1;
+  const cur = mapSel.value;
+  mapSel.innerHTML = '';
+  for (const v of C.MAP_SIZE_CHOICES) {
+    const o = document.createElement('option'); o.value = v;
+    o.textContent = v === 'auto' ? t('mapAuto', { m: autoMapSize(n, C.MAP_AREA_PER_PLAYER) }) : t('map_' + v);
+    mapSel.appendChild(o);
+  }
+  if (cur) mapSel.value = cur;
+  const pcur = practiceMapSel.value;
+  practiceMapSel.innerHTML = '';
+  for (const v of C.MAP_SIZE_CHOICES) if (v !== 'auto') { const o = document.createElement('option'); o.value = v; o.textContent = t('map_' + v); practiceMapSel.appendChild(o); }
+  practiceMapSel.value = pcur || (localStorage.getItem('gmg_practice_map') || '120');
+  if (!practiceMapSel.value) practiceMapSel.value = '120';
+}
+fillMapSize();
+onLang(fillMapSize);
+practiceMapSel.onchange = () => { try { localStorage.setItem('gmg_practice_map', practiceMapSel.value); } catch {} };
 $('setGfx').value = getQuality();
 $('menuGfx').value = getQuality();
 const onGfx = (e) => {
@@ -311,7 +333,9 @@ function renderLobby() {
   $('setGhosts').value = String(room.settings.ghosts);
   $('setPick').value = room.settings.ghostPick || 'random';
   $('setBots').checked = !!room.settings.bots;
-  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay', 'setPick']) $(id).disabled = !isHost;
+  fillMapSize();
+  mapSel.value = String(room.settings.mapSize || 'auto');
+  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay', 'setPick', 'setMapSize']) $(id).disabled = !isHost;
   $('setGhosts').disabled = !isHost || pickMode;
   const n = room.players.filter(p => p.connected).length;
   $('startBtn').disabled = !isHost || n < (room.settings.bots ? 1 : C.MIN_PLAYERS);
@@ -320,13 +344,14 @@ function renderLobby() {
 }
 const sendSettings = () => net.send({
   t: 'settings',
-  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, ghostPick: $('setPick').value, ghostIds: (room && room.settings.ghostIds) || [], bots: $('setBots').checked, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
+  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, ghostPick: $('setPick').value, ghostIds: (room && room.settings.ghostIds) || [], bots: $('setBots').checked, mapSize: mapSel.value === 'auto' ? 'auto' : +mapSel.value, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
 });
 durSel.onchange = sendSettings;
 $('setGhosts').onchange = sendSettings;
 $('setPick').onchange = sendSettings;
 $('setBots').onchange = sendSettings;
 maxSel.onchange = sendSettings;
+mapSel.onchange = sendSettings;
 delaySel.onchange = sendSettings;
 $('startBtn').onclick = () => { audio.init(); if (URL_SEED) sendSettings(); net.send({ t: 'start' }); };
 $('lobbyLeave').onclick = () => net.send({ t: 'leave' });
@@ -339,7 +364,9 @@ net.on('room', (m) => {
   room = m;
   if (practicePending && m.host === myId && m.state === 'lobby') {
     practicePending = false;
-    net.send({ t: 'settings', settings: { duration: 300, ghosts: 1, bots: true, maxPlayers: 4, ghostDelay: 30 } });
+    // 맵이 크면 창귀 봇도 늘린다(넓은 맵에 창귀 하나면 너무 한가하다)
+    const pm = +practiceMapSel.value || 120;
+    net.send({ t: 'settings', settings: { duration: pm >= 240 ? 600 : 300, ghosts: { 120: 1, 170: 2, 240: 3, 290: 4 }[pm] || 1, bots: true, maxPlayers: 4, ghostDelay: 30, mapSize: pm } });
     setTimeout(() => net.send({ t: 'start' }), 150);
   }
   const needSeed = m.host === myId && URL_SEED && !sentSeed && m.state === 'lobby';

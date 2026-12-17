@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import './atmos.js';
+import * as M from '/shared/map.js';
 
 const KEY = 'gmg_quality';
 export function getQuality() {
@@ -235,14 +236,18 @@ export function setupMoonShadows(renderer, scene, moon) {
   });
   moon.castShadow = true;
   const S = moon.shadow;
-  S.mapSize.set(2048, 2048);
+  // 맵이 크면 그림자 범위를 넓히고 해상도도 올린다(그림자 한 칸 크기를 비슷하게)
+  const MS = M.MAP_SIZE, MC = MS / 2, SCm = M.SCALE;
+  const res = SCm > 1.2 ? 4096 : 2048;
+  S.mapSize.set(res, res);
   S.bias = -0.0006; S.normalBias = 0.05;
   const cam = S.camera;
-  cam.left = -95; cam.right = 95; cam.top = 95; cam.bottom = -95; cam.near = 1; cam.far = 300;
+  const half = 95 * SCm;
+  cam.left = -half; cam.right = half; cam.top = half; cam.bottom = -half; cam.near = 1; cam.far = 300 * SCm;
   cam.updateProjectionMatrix();
   // 마을 가운데를 비추도록 달 위치를 맞춘다(방향은 그대로)
-  moon.target.position.set(60, 0, 60);
-  moon.position.set(60 - 36, 96, 60 - 60);
+  moon.target.position.set(MC, 0, MC);
+  moon.position.set(MC - 36 * SCm, 96 * SCm, MC - 60 * SCm);
   moon.target.updateMatrixWorld(); moon.updateMatrixWorld();
   renderer.shadowMap.needsUpdate = true;
 }

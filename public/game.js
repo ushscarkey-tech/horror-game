@@ -5,7 +5,7 @@ import { CONFIG as C } from '/shared/config.js';
 import * as A from './assets.js';
 import { createWorld } from './world.js';
 import { makeRenderer, View, setupMoonShadows, getQuality } from './post.js';
-import { SHOTS, shotCamera, TOUR_LABELS } from './cinema.js';
+import { SHOTS, shotCamera, TOUR_LABELS, tourLabel } from './cinema.js';
 import { Minimap } from './minimap.js';
 import { FogFx } from './fogfx.js';
 import { IS_TOUCH, TouchControls } from './touch.js';
@@ -69,6 +69,8 @@ export class Game {
 
   // ============================================================ 시작 정보
   applyStart(s) {
+    // 이 판의 맵 크기로 맵 값(/shared/map.js)을 바꾼다. 옛 서버는 mapSize를 안 보내므로 120m
+    this.mapSize = M.useMap(s.mapSize || M.BASE_SIZE).MAP_SIZE;
     this.seed = s.seed;
     this.duration = s.duration;
     this.elapsedAtStart = s.elapsed || 0;
@@ -939,7 +941,8 @@ export class Game {
 
   buildTourLabels() {
     this.tourLabels = {};
-    for (const [key, [x, y, h]] of Object.entries(TOUR_LABELS)) {
+    for (const key of Object.keys(TOUR_LABELS)) {
+      const [x, y, h] = tourLabel(key);
       const spr = A.textSprite(t('tourName_' + key), { color: '#f2dcb0', depthTest: false, height: 0.8, bg: 'rgba(10,6,6,.6)' });
       spr.position.set(x, h, y);
       spr.renderOrder = 12;
@@ -948,7 +951,7 @@ export class Game {
       this.tourLabels[key] = spr;
     }
     this.candMarks = M.TOOLS.flatMap(tl => tl.spots).map(([x, y]) => {
-      const g = A.glowSprite(0xffb050, 5, { depthTest: false });
+      const g = A.glowSprite(0xffb050, 5 * M.SCALE, { depthTest: false });
       g.position.set(x, 1.2, y); g.renderOrder = 12; g.visible = false;
       this.scene.add(g);
       return g;

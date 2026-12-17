@@ -310,6 +310,13 @@ const STR = {
 
 // ---------------------------------------------------------------- 이야기(전설), 규칙, 후일담
 Object.assign(STR.ja, {
+  mapSize: 'マップの広さ',
+  mapAuto: '自動（今の人数なら {m}m）',
+  map_120: '小 120m',
+  map_170: '中 170m',
+  map_240: '大 240m',
+  map_290: '特大 290m',
+  practiceMap: '一人練習のマップ',
   maxPlayers: '最大人数',
   personUnit: '{n}人',
   graphics: 'グラフィック',
@@ -357,6 +364,13 @@ Object.assign(STR.ja, {
   minSec: '{m}分{s}秒',
 });
 Object.assign(STR.ko, {
+  mapSize: '맵 크기',
+  mapAuto: '자동(지금 인원이면 {m}m)',
+  map_120: '작게 120m',
+  map_170: '보통 170m',
+  map_240: '크게 240m',
+  map_290: '아주 크게 290m',
+  practiceMap: '혼자 연습 맵',
   maxPlayers: '최대 인원',
   personUnit: '{n}명',
   graphics: '그래픽',
@@ -898,5 +912,6 @@ export function t(key, vars) {
 export function applyStatic(root = document) {
   root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   root.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+  root.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
 }
 document.documentElement.lang = lang;

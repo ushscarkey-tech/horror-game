@@ -88,6 +88,7 @@
   #codeInput { text-transform: uppercase; letter-spacing: .4em; font-family: ui-monospace, Menlo, monospace; }
   .links { display: flex; gap: 10px; margin-top: 14px; }
   .links .btn { flex: 1; font-size: 14px; padding: 10px 12px; }
+  .links select { flex: 0 0 auto; font-size: 13px; padding: 6px 4px; }
 
   #langBtn { position: fixed; top: 14px; right: 14px; z-index: 70; background: rgba(5,5,7,.6); border: 1px solid #3a302c; border-radius: 999px; padding: 6px 14px; font-size: 13px; }
 
@@ -508,6 +509,7 @@
     </div>
     <div class="links">
       <button class="btn ghostly" id="practiceBtn" data-i18n="practice"></button>
+      <select id="practiceMap" class="ghostly" data-i18n-title="practiceMap"></select>
       <button class="btn ghostly" id="helpBtn" data-i18n="help"></button>
       <button class="btn ghostly" id="setupBtn" data-i18n="setupBtn"></button>
     </div>
@@ -536,8 +538,10 @@
       <span data-i18n="ghostCount"></span>
       <select id="setGhosts">
         <option value="auto" data-i18n="auto"></option>
-        <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option>
+        <option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option>
       </select>
+      <span data-i18n="mapSize"></span>
+      <select id="setMapSize"></select>
       <span data-i18n="ghostDelay"></span>
       <select id="setDelay"></select>
       <span data-i18n="maxPlayers"></span>

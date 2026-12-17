@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { CONFIG as C } from './server/config.js';
 import { Match } from './server/rules.js';
-import { godotPayload } from './server/godot.js';
+import { godotPayload, godotPayloadGz } from './server/godot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -24,8 +24,10 @@ app.get('/shared/:f', (req, res) => {
   res.type('application/javascript').sendFile(path.join(__dirname, f));
 });
 // Godot 설치판: 시작할 때 규칙 값, 맵, 최신 버전 정보를 받아 간다(server/godot.js)
-app.get('/api/godot', (_req, res) => {
-  res.set('Cache-Control', 'no-cache').type('application/json').send(godotPayload());
+app.get('/api/godot', (req, res) => {
+  res.set('Cache-Control', 'no-cache').type('application/json');
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) return res.set('Content-Encoding', 'gzip').set('Vary', 'Accept-Encoding').send(godotPayloadGz());
+  res.send(godotPayload());
 });
 app.use('/godot', express.static(path.join(__dirname, 'public/godot'), {
   setHeaders: (res, f) => { if (f.endsWith('.pck')) res.set('Content-Type', 'application/octet-stream'); },
@@ -56,7 +58,7 @@ class Room {
     this.players = new Map(); // id -> {id,name,token,ws,joinedAt,connected,discAt}
     this.hostId = null;
     this.state = 'lobby'; // lobby | play | end
-    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S };
+    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S, mapSize: C.MAP_SIZE_DEFAULT };
     this.match = null;
     this.emptySince = null;
     this.result = null;
@@ -220,6 +222,7 @@ function handle(ws, m) {
       const mp = Number(s.maxPlayers);
       if (Number.isInteger(mp) && mp >= 2 && mp <= C.MAX_PLAYERS_LIMIT) room.settings.maxPlayers = mp;
       if (typeof s.bots === 'boolean') room.settings.bots = s.bots;
+      if (C.MAP_SIZE_CHOICES.includes(s.mapSize === 'auto' ? 'auto' : Number(s.mapSize))) room.settings.mapSize = s.mapSize === 'auto' ? 'auto' : Number(s.mapSize);
       // 창귀 정하기: random(무작위) 또는 host(방장이 고름). 고른 사람 목록은 방에 있는 사람만, 최대 창귀 수 상한까지
       if (s.ghostPick === 'random' || s.ghostPick === 'host') room.settings.ghostPick = s.ghostPick;
       if (Array.isArray(s.ghostIds)) room.settings.ghostIds = [...new Set(s.ghostIds.map(String))].filter(id => room.players.has(id)).slice(0, C.GHOST_CHOICES.at(-1));

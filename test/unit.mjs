@@ -217,5 +217,44 @@ const mk = (n) => {
   const m3 = new R.Match({}, pl.slice(0, 2), { seed: 3, duration: 600, ghosts: 1, ghostPick: 'host', ghostIds: ['p0', 'p1'], bots: false }, io);
   check(m3.humans().length === 1, '모두 골라도 사람은 한 명 남음');
 }
+{ // 맵 크기: 모든 크기에서 시작 자리, 도구 후보지, 숨을 곳, 금줄, 굴 출구가 막히지 않고 걸어서 갈 수 있음
+  const B = await import('../server/bots.js');
+  for (const L of M.MAP_SIZES) {
+    const mp = M.getMap(L), col = mp.buildColliders(5);
+    const grid = B._test.buildGrid(col, mp);
+    const free = ([x, y]) => { const [rx, ry] = mp.resolveMove(x, y, C.PLAYER_RADIUS, col, false); return Math.hypot(rx - x, ry - y) < 0.05; };
+    const pts = [
+      ...mp.HUMAN_STARTS.map(p => ['사람 시작', p]),
+      ...Array.from({ length: 7 }, (_, i) => ['창귀 시작', mp.ghostStart(i)]),
+      ...mp.TOOLS.flatMap(t => t.spots.map(p => ['도구 ' + t.key, p])),
+      ...mp.GEUMJUL.map(g => ['금줄', [g.x, g.y]]),
+      ...mp.CAVES.map(c => ['굴 출구', [c.exit.x, c.exit.y]]),
+      [ '호식총 앞', [mp.SHRINE.x, mp.SHRINE.y + mp.SHRINE.mound + 1]],
+    ];
+    const bad = pts.filter(([, p]) => !free(p)).map(([k, p]) => k + ' ' + p.join(','));
+    check(!bad.length, `${L}m: 자리들이 막히지 않음 ${bad.slice(0, 4).join(' / ')}`);
+    const [sx, sy] = mp.HUMAN_STARTS[0];
+    const far = pts.concat(mp.HIDING_SPOTS.map(h => ['숨을 곳 ' + h.kind, [h.x, h.y]])).filter(([, [x, y]]) => {
+      const path = B._test.findPath(grid, sx, sy, x, y);
+      if (!path) return true;
+      const end = path.length ? path[path.length - 1] : [sx, sy];
+      return Math.hypot(end[0] - x, end[1] - y) > 3.5;
+    }).map(([k, p]) => k + ' ' + p.join(','));
+    check(!far.length, `${L}m: 시작 자리에서 모두 걸어 갈 수 있음(숨을 곳 ${mp.HIDING_SPOTS.length}곳) ${far.slice(0, 4).join(' / ')}`);
+    const ss = new Set();
+    for (let k = 1; k <= 60; k++) ss.add(R.pickToolSpots(M.mulberry32(k * 31), mp).join(''));
+    check(ss.size >= 20, `${L}m: 도구 자리 조합이 다양함(60판에 ${ss.size}가지)`);
+  }
+  const io = { send() {}, broadcast() {}, connected() { return true; } };
+  const pl = n => Array.from({ length: n }, (_, i) => ({ id: 'p' + i, name: 'p' + i }));
+  const auto = n => new R.Match({}, pl(n), { seed: 3, duration: 600, ghosts: 'auto', bots: false, mapSize: 'auto' }, io);
+  check(auto(5).mapSize === 120 && auto(10).mapSize === 170 && auto(20).mapSize === 240 && auto(29).mapSize === 290, '자동 맵 크기: 5명 120, 10명 170, 20명 240, 29명 290');
+  const m29 = auto(29);
+  check(m29.ghosts().length === 7 && m29.humans().length === 22, '29명: 창귀 7, 사람 22');
+  const st = new Set(m29.humans().map(h => h.x + ',' + h.y));
+  check(st.size === 22, '29명: 사람 시작 자리가 겹치지 않음');
+  check(new R.Match({}, pl(4), { seed: 3, duration: 600, ghosts: 1, bots: false, mapSize: 240 }, io).M.MAP_SIZE === 240, '고른 맵 크기를 씀');
+  check(m29.startPayload('p0').mapSize === 290, '시작 정보에 맵 크기');
+}
 console.log(fails ? `실패 ${fails}` : '단위 시험 통과');
 process.exit(fails ? 1 : 0);

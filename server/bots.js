@@ -6,32 +6,38 @@
 // - 집, 나무, 바위는 못 지나가므로 1m 격자 길찾기(A*)로 돌아간다. 담장은 통과한다.
 
 import { CONFIG as C } from './config.js';
-import * as M from './map.js';
 
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
-const N = M.MAP_SIZE; // 1칸 = 1m
 
-// 창귀가 갈 수 없는 칸(경기마다 한 번 만든다)
-function buildGrid(col) {
+// 창귀가 갈 수 없는 칸(경기마다 한 번 만든다). 1칸 = 1m, 맵 크기만큼.
+// 충돌체마다 그 둘레 칸만 칠한다(큰 맵에서도 빠르게).
+function buildGrid(col, M) {
+  const N = Math.ceil(M.MAP_SIZE);
   const g = new Uint8Array(N * N);
   const pad = C.PLAYER_RADIUS + 0.35;
-  for (let cy = 0; cy < N; cy++) for (let cx = 0; cx < N; cx++) {
-    const x = cx + 0.5, y = cy + 0.5;
-    let b = 0;
-    for (const c of col.circles) if (c.ghost && dist(x, y, c.x, c.y) < c.r + pad) { b = 1; break; }
-    if (!b) for (const q of col.rects) if (q.ghost && x > q.x0 - pad && x < q.x1 + pad && y > q.y0 - pad && y < q.y1 + pad) { b = 1; break; }
-    if (!b && x > M.streamXAt(Math.max(y, M.STREAM.points[0][1])) - M.STREAM.width / 2 - pad) b = 1;
-    g[cy * N + cx] = b;
+  const cl = v => Math.max(0, Math.min(N - 1, v));
+  const paint = (x0, y0, x1, y1, test) => {
+    for (let cy = cl(Math.floor(y0)); cy <= cl(Math.ceil(y1)); cy++) for (let cx = cl(Math.floor(x0)); cx <= cl(Math.ceil(x1)); cx++) {
+      if (!g[cy * N + cx] && test(cx + 0.5, cy + 0.5)) g[cy * N + cx] = 1;
+    }
+  };
+  for (const c of col.circles) if (c.ghost) { const r = c.r + pad; paint(c.x - r, c.y - r, c.x + r, c.y + r, (x, y) => dist(x, y, c.x, c.y) < r); }
+  for (const q of col.rects) if (q.ghost) paint(q.x0 - pad, q.y0 - pad, q.x1 + pad, q.y1 + pad, (x, y) => x > q.x0 - pad && x < q.x1 + pad && y > q.y0 - pad && y < q.y1 + pad);
+  for (let cy = 0; cy < N; cy++) {
+    const y = cy + 0.5;
+    const sx = M.streamXAt(Math.max(y, M.STREAM.points[0][1])) - M.STREAM.width / 2 - pad;
+    for (let cx = Math.max(0, Math.floor(sx - 0.5)); cx < N; cx++) if (cx + 0.5 > sx) g[cy * N + cx] = 1;
   }
-  return g;
+  return { g, N };
 }
 
-// A*: 시작 칸에서 목표 칸까지 칸 목록(목표가 막혀 있으면 가장 가까운 빈 칸)
+// A*(이진 힙): 시작 칸에서 목표 칸까지 칸 목록(목표가 막혀 있으면 가장 가까운 빈 칸)
 function findPath(grid, sx, sy, tx, ty) {
+  const { g: G, N } = grid;
   const ci = (x, y) => y * N + x;
   const clampC = (v) => Math.max(0, Math.min(N - 1, Math.floor(v)));
   let s = [clampC(sx), clampC(sy)], t = [clampC(tx), clampC(ty)];
-  const free = (x, y) => x >= 0 && y >= 0 && x < N && y < N && !grid[ci(x, y)];
+  const free = (x, y) => x >= 0 && y >= 0 && x < N && y < N && !G[ci(x, y)];
   const nearestFree = ([x, y]) => {
     if (free(x, y)) return [x, y];
     for (let r = 1; r < 8; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (free(x + dx, y + dy)) return [x + dx, y + dy];
@@ -39,17 +45,47 @@ function findPath(grid, sx, sy, tx, ty) {
   };
   s = nearestFree(s); t = nearestFree(t);
   const start = ci(...s), goal = ci(...t);
-  const gS = new Float32Array(N * N).fill(Infinity), from = new Int32Array(N * N).fill(-1), closed = new Uint8Array(N * N);
-  const open = [start]; gS[start] = 0;
-  const inOpen = new Uint8Array(N * N); inOpen[start] = 1;
+  const NN = N * N;
+  // 작업 배열은 격자마다 한 번 만들어 다시 쓴다(큰 맵에서 매번 만들면 느림). ep(세대)가 다른 칸은 처음 보는 칸.
+  if (!grid.ws) grid.ws = { gS: new Float32Array(NN), from: new Int32Array(NN), fS: new Float32Array(NN), seen: new Uint32Array(NN), closed: new Uint32Array(NN), ep: 0 };
+  const W = grid.ws;
+  const ep = ++W.ep;
+  const { gS, from, fS, seen } = W;
+  const isClosed = (i) => W.closed[i] === ep;
+  const gOf = (i) => (seen[i] === ep ? gS[i] : Infinity);
+  const fromOf = (i) => (seen[i] === ep ? from[i] : -1);
   const h = (i) => { const x = i % N, y = (i / N) | 0; return Math.hypot(x - t[0], y - t[1]); };
-  const fS = new Float32Array(N * N).fill(Infinity); fS[start] = h(start);
+  // 최소 힙(같은 칸이 여러 번 들어가도 closed로 거른다)
+  const heap = [];
+  const push = (i) => {
+    heap.push(i);
+    let k = heap.length - 1;
+    while (k > 0) { const p = (k - 1) >> 1; if (fS[heap[p]] <= fS[heap[k]]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let k = 0;
+      for (;;) {
+        const l = 2 * k + 1, r = l + 1;
+        let m = k;
+        if (l < heap.length && fS[heap[l]] < fS[heap[m]]) m = l;
+        if (r < heap.length && fS[heap[r]] < fS[heap[m]]) m = r;
+        if (m === k) break;
+        [heap[m], heap[k]] = [heap[k], heap[m]]; k = m;
+      }
+    }
+    return top;
+  };
+  seen[start] = ep; gS[start] = 0; from[start] = -1; fS[start] = h(start); push(start);
   let iter = 0;
-  while (open.length && iter++ < 6000) {
-    let bi = 0; for (let k = 1; k < open.length; k++) if (fS[open[k]] < fS[open[bi]]) bi = k;
-    const cur = open[bi]; open[bi] = open[open.length - 1]; open.pop(); inOpen[cur] = 0;
+  const maxIter = Math.max(6000, NN / 2);
+  while (heap.length && iter++ < maxIter) {
+    const cur = pop();
+    if (isClosed(cur)) continue;
     if (cur === goal) break;
-    closed[cur] = 1;
+    W.closed[cur] = ep;
     const x = cur % N, y = (cur / N) | 0;
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
       if (!dx && !dy) continue;
@@ -57,14 +93,14 @@ function findPath(grid, sx, sy, tx, ty) {
       if (!free(nx, ny)) continue;
       if (dx && dy && (!free(x + dx, y) || !free(x, y + dy))) continue; // 모서리 자르지 않기
       const ni = ci(nx, ny);
-      if (closed[ni]) continue;
+      if (isClosed(ni)) continue;
       const ng = gS[cur] + (dx && dy ? 1.414 : 1);
-      if (ng < gS[ni]) { gS[ni] = ng; from[ni] = cur; fS[ni] = ng + h(ni); if (!inOpen[ni]) { open.push(ni); inOpen[ni] = 1; } }
+      if (ng < gOf(ni)) { seen[ni] = ep; gS[ni] = ng; from[ni] = cur; fS[ni] = ng + h(ni); push(ni); }
     }
   }
-  if (from[goal] < 0 && goal !== start) return null;
+  if (fromOf(goal) < 0 && goal !== start) return null;
   const out = [];
-  for (let i = goal; i !== start && i >= 0; i = from[i]) out.push([i % N + 0.5, ((i / N) | 0) + 0.5]);
+  for (let i = goal; i !== start && i >= 0; i = fromOf(i)) out.push([i % N + 0.5, ((i / N) | 0) + 0.5]);
   out.reverse();
   // 일직선으로 보이는 칸은 건너뛰어 부드럽게
   const lineFree = (ax, ay, bx, by) => {
@@ -86,7 +122,8 @@ export function updateBot(match, p, dt) {
   const b = p.bot;
   const t = Date.now();
   if (p.role !== 'ghost') return;
-  if (!match.botGrid) match.botGrid = buildGrid(match.col);
+  const M = match.M;
+  if (!match.botGrid) match.botGrid = buildGrid(match.col, M);
 
   // 수색 중이면 멈춰 있는다(match.tick이 진행을 처리)
   if (p.action && p.action.kind === 'search') return;
@@ -140,7 +177,11 @@ export function updateBot(match, p, dt) {
   }
 
   // ---- 길찾기: 0.6초마다 또는 목표가 3m 넘게 바뀌면 다시 찾는다
-  if (!b.path || t > b.pathAt + 600 || dist(tx, ty, b.pathTx, b.pathTy) > 3) {
+  // 큰 맵에서는 길찾기가 무거우니 한 틱에 한 봇만 다시 찾는다(길이 없을 때는 바로)
+  if (match._pfTick !== match.tickNo) { match._pfTick = match.tickNo; match._pfUsed = 0; }
+  const want = !b.path || t > b.pathAt + 600 || dist(tx, ty, b.pathTx, b.pathTy) > 3;
+  if (want && (!b.path || match._pfUsed < 1)) {
+    match._pfUsed++;
     b.path = findPath(match.botGrid, p.x, p.y, tx, ty) || [[tx, ty]];
     b.pathAt = t; b.pathTx = tx; b.pathTy = ty;
   }

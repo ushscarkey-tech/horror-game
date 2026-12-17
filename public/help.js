@@ -63,10 +63,11 @@ function drawMap(cv) {
   // 숲
   g.fillStyle = '#121a12';
   g.beginPath(); M.FOREST_POLY.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.fill();
-  for (const tr of M.generateForestTrees(1)) { g.fillStyle = '#1c2a1c'; g.beginPath(); g.arc(tr.x * k, tr.y * k, 5, 0, 7); g.fill(); }
+  for (const tr of M.generateForestTrees(1)) { g.fillStyle = '#1c2a1c'; g.beginPath(); g.arc(tr.x * k, tr.y * k, 5 / M.SCALE, 0, 7); g.fill(); }
   // 개울과 그 동쪽
   g.fillStyle = '#0d0f0d';
-  g.beginPath(); g.moveTo(...P(M.streamXAt(17), 17)); M.STREAM.points.forEach(([x, y]) => g.lineTo(...P(x, y))); g.lineTo(...P(120, 120)); g.lineTo(...P(120, 17)); g.fill();
+  const st0 = M.STREAM.points[0][1], L = M.MAP_SIZE;
+  g.beginPath(); g.moveTo(...P(M.streamXAt(st0), st0)); M.STREAM.points.forEach(([x, y]) => g.lineTo(...P(x, y))); g.lineTo(...P(L, L)); g.lineTo(...P(L, st0)); g.fill();
   line(M.STREAM.points, M.STREAM.width * k, '#1d3344');
   // 길
   for (const p of M.PATHS) line(p, M.PATH_WIDTH * k, '#3a3024');
@@ -80,10 +81,10 @@ function drawMap(cv) {
   g.textAlign = 'center'; g.textBaseline = 'middle';
   for (const b of M.BUILDINGS) {
     g.fillStyle = '#5a554c'; g.fillRect(b.x * k, b.y * k, b.w * k, b.h * k);
-    g.fillStyle = '#e9e2d0'; g.fillText(ja ? b.ja : b.ko, (b.x + b.w / 2) * k, (b.y + b.h / 2) * k);
+    if (b.ko) g.fillStyle = '#e9e2d0', g.fillText(ja ? b.ja : b.ko, (b.x + b.w / 2) * k, (b.y + b.h / 2) * k);
   }
   // 숨을 곳, 등불
-  for (const s of M.HIDING_SPOTS) { g.fillStyle = '#3f7a4a'; g.beginPath(); g.arc(s.x * k, s.y * k, 4, 0, 7); g.fill(); }
+  for (const s of M.HIDING_SPOTS) { g.fillStyle = '#3f7a4a'; g.beginPath(); g.arc(s.x * k, s.y * k, Math.max(2, 4 / M.SCALE), 0, 7); g.fill(); }
   for (const [x, y] of M.LAMPS) { g.fillStyle = '#ffb050'; g.beginPath(); g.arc(x * k, y * k, 5, 0, 7); g.fill(); }
   // 장소
   const place = (x, y, key, color, r = 9) => {
@@ -97,8 +98,8 @@ function drawMap(cv) {
   place(M.WELL.x, M.WELL.y, 'place_well', '#4a7aa0');
   place(M.DANGSAN.x, M.DANGSAN.y, 'place_dangsan', '#2f5a3a');
   place(M.CLUE.x, M.CLUE.y, 'place_clue', '#9a8460', 6);
-  place(66, 12, 'place_ghostStart', '#9fb0d0', 7);
-  place(58, 115, 'place_entrance', '#e3a457', 8);
+  place(...M.GHOST_STARTS[1], 'place_ghostStart', '#9fb0d0', 7);
+  place(...M.ENTRANCE, 'place_entrance', '#e3a457', 8);
   // 범례
   g.font = '500 14px "Hiragino Sans","Noto Sans JP","Noto Sans KR",sans-serif'; g.textAlign = 'left';
   const lg = [['#ffb050', 'legend_lamp'], ['#3f7a4a', 'legend_hide'], ['#8a7a62', 'legend_wall']];

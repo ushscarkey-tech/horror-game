@@ -9,10 +9,11 @@ import { glowSprite } from './assets.js';
 const TOOL_ICON = { siru: '甑', soegarak: '箸', dol: '石', maesil: '梅', ssal: '米' };
 const SEE_DIST = 7;      // 이 거리 안에 들어온 물건은 기억한다
 const CHECK_DIST = 4;    // 후보지 이 거리까지 가 보면 확인한 것으로 친다
-const CANDIDATES = M.TOOLS.flatMap((tl, ti) => tl.spots.map(([x, y]) => ({ ti, x, y })));
+// 작은 지도는 맵이 크면 내 둘레 이만큼(m)만 보여 준다(큰 지도 M은 늘 전체)
+const SMALL_VIEW = 150;
 
 // 바탕 지도(움직이지 않는 것)를 한 번 그려 둔다. 어두운 화면에서도 읽히게 밝은 색, 장소 이름 포함
-function drawBase(size) {
+function drawBase(size, fontRef = size) {
   const cv = document.createElement('canvas');
   cv.width = cv.height = size;
   const g = cv.getContext('2d');
@@ -25,7 +26,8 @@ function drawBase(size) {
   g.beginPath(); M.FOREST_POLY.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y)))); g.fill();
   // 개울 동쪽(못 가는 곳)
   g.fillStyle = '#161a16';
-  g.beginPath(); g.moveTo(...P(M.streamXAt(17), 17)); M.STREAM.points.forEach(([x, y]) => g.lineTo(...P(x, y))); g.lineTo(...P(120, 120)); g.lineTo(...P(120, 17)); g.fill();
+  const st0 = M.STREAM.points[0][1], L = M.MAP_SIZE;
+  g.beginPath(); g.moveTo(...P(M.streamXAt(st0), st0)); M.STREAM.points.forEach(([x, y]) => g.lineTo(...P(x, y))); g.lineTo(...P(L, L)); g.lineTo(...P(L, st0)); g.fill();
   line(M.STREAM.points, M.STREAM.width * k, '#3a6a8e');
   // 길(밝게)
   for (const p of M.PATHS) line(p, M.PATH_WIDTH * k, '#8a7656');
@@ -55,12 +57,12 @@ function drawBase(size) {
   }
   // 이름(작은 지도에도)
   const ja = getLang() === 'ja';
-  const fpx = Math.round(size * 0.026);
+  const fpx = Math.round(fontRef * 0.026);
   g.font = `700 ${fpx}px "Hiragino Sans","Noto Sans JP","Noto Sans KR",sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = Math.max(2, fpx * 0.28); g.strokeStyle = 'rgba(0,0,0,.9)'; g.fillStyle = '#f6eedc';
   const label = (x, y, text) => { g.strokeText(text, x * k, y * k); g.fillText(text, x * k, y * k); };
-  for (const b of M.BUILDINGS) label(b.x + b.w / 2, b.y + b.h / 2, ja ? b.ja : b.ko);
+  for (const b of M.BUILDINGS) if (b.ko) label(b.x + b.w / 2, b.y + b.h / 2, ja ? b.ja : b.ko);
   g.fillStyle = '#ffd59a';
   label(M.SHRINE.x, M.SHRINE.y - 6.5, t('place_shrine'));
   g.fillStyle = '#f6eedc';
@@ -69,7 +71,7 @@ function drawBase(size) {
   g.fillStyle = '#ffb0a0';
   for (const c of M.CAVES) label(c.x - 1, c.y + 10.5, t('place_cave'));
   g.fillStyle = '#f6eedc';
-  label(58, 116.5, t('place_entrance'));
+  label(M.ENTRANCE[0], M.ENTRANCE[1], t('place_entrance'));
   // 북쪽 표시
   g.font = `700 ${fpx}px serif`; g.fillStyle = '#f6eedc';
   label(6, 5, ja ? '北' : '북');
@@ -84,8 +86,10 @@ export class Minimap {
     this.small = document.getElementById('minimap');
     this.big = document.getElementById('bigmapCanvas');
     this.objEl = document.getElementById('objective');
-    this.baseSmall = drawBase(580);
-    this.baseBig = drawBase(900);
+    this.candidates = M.TOOLS.flatMap((tl, ti) => tl.spots.map(([x, y]) => ({ ti, x, y })));
+    this.smallView = Math.min(M.MAP_SIZE, SMALL_VIEW);
+    const mkBases = () => { this.baseSmall = drawBase(Math.round(580 * M.MAP_SIZE / this.smallView), 580); this.baseBig = drawBase(900); };
+    mkBases();
     this.bigOpen = false;
     this.lastDraw = 0;
     this.target = null;
@@ -94,7 +98,7 @@ export class Minimap {
     this.marker.renderOrder = 11;
     this.marker.visible = false;
     game.scene.add(this.marker);
-    onLang(() => { this.baseSmall = drawBase(580); this.baseBig = drawBase(900); this.lastDraw = 0; });
+    onLang(() => { mkBases(); this.lastDraw = 0; });
   }
 
   toggleBig(v) {
@@ -115,7 +119,7 @@ export class Minimap {
       // 기억한 자리에 가 봤는데 없으면(창귀가 옮겼으면) 지운다
       if (k && Math.hypot(k.x - me.x, k.y - me.y) < CHECK_DIST && Math.hypot(k.x - tl.x, k.y - tl.y) > 1.5) this.known.delete(i);
     });
-    CANDIDATES.forEach((c, i) => { if (!this.checked.has(i) && Math.hypot(c.x - me.x, c.y - me.y) < CHECK_DIST) this.checked.add(i); });
+    this.candidates.forEach((c, i) => { if (!this.checked.has(i) && Math.hypot(c.x - me.x, c.y - me.y) < CHECK_DIST) this.checked.add(i); });
   }
 
   // ---------------------------------------------------------- 지금 할 일
@@ -157,7 +161,7 @@ export class Minimap {
     for (const [, k] of this.known) if (d(k.x, k.y) < bd) { bd = d(k.x, k.y); best = [k.x, k.y]; }
     if (best) return { text: t('obj_pick', { n: placed }), x: best[0], y: best[1] };
     const onGround = new Set(s.tools.map((tl, i) => (tl.s === 0 ? i : -1)).filter(i => i >= 0));
-    CANDIDATES.forEach((c, i) => {
+    this.candidates.forEach((c, i) => {
       if (this.checked.has(i) || !onGround.has(c.ti)) return;
       if (d(c.x, c.y) < bd) { bd = d(c.x, c.y); best = [c.x, c.y]; }
     });
@@ -194,12 +198,17 @@ export class Minimap {
     const g = this.game, me = g.me, s = g.snap;
     const ctx = cv.getContext('2d');
     const W = cv.width;
-    const k = W / M.MAP_SIZE;
+    // 보이는 범위: 큰 지도는 전체, 작은 지도는 큰 맵이면 나를 가운데 둔 SMALL_VIEW m 네모
+    const V = big ? M.MAP_SIZE : this.smallView;
+    const ox = Math.max(0, Math.min(M.MAP_SIZE - V, me.x - V / 2)), oy = Math.max(0, Math.min(M.MAP_SIZE - V, me.y - V / 2));
+    const k = W / V;
+    const X = x => (x - ox) * k, Y = y => (y - oy) * k;
     ctx.clearRect(0, 0, W, W);
-    ctx.drawImage(base, 0, 0, W, W);
+    const bk = base.width / M.MAP_SIZE;
+    ctx.drawImage(base, ox * bk, oy * bk, V * bk, V * bk, 0, 0, W, W);
     if (!s) return;
     const H = me.role === 'human';
-    const dot = (x, y, r, c, stroke) => { ctx.beginPath(); ctx.arc(x * k, y * k, r, 0, 7); ctx.fillStyle = c; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); } };
+    const dot = (x, y, r, c, stroke) => { ctx.beginPath(); ctx.arc(X(x), Y(y), r, 0, 7); ctx.fillStyle = c; ctx.fill(); if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.stroke(); } };
     const fs = big ? 1.6 : 1.5;
     // 그믐 안개: 사람은 지도를 못 본다
     if (H && s.sab.fog) {
@@ -213,11 +222,11 @@ export class Minimap {
     // 물건 후보지(사람만, 아직 안 가 본 곳)
     if (H) {
       const onGround = new Set(s.tools.map((tl, i) => (tl.s === 0 ? i : -1)).filter(i => i >= 0));
-      CANDIDATES.forEach((c, i) => {
+      this.candidates.forEach((c, i) => {
         if (this.checked.has(i) || !onGround.has(c.ti)) return;
         ctx.strokeStyle = 'rgba(255,205,130,.85)'; ctx.lineWidth = 1.4 * fs;
         ctx.setLineDash([2.5 * fs, 2 * fs]);
-        ctx.beginPath(); ctx.arc(c.x * k, c.y * k, 4.2 * fs, 0, 7); ctx.stroke();
+        ctx.beginPath(); ctx.arc(X(c.x), Y(c.y), 4.2 * fs, 0, 7); ctx.stroke();
         ctx.setLineDash([]);
       });
       // 본 물건
@@ -225,7 +234,7 @@ export class Minimap {
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       for (const [i, p] of this.known) {
         dot(p.x, p.y, 6 * fs, 'rgba(255,170,70,.9)');
-        ctx.fillStyle = '#1a1006'; ctx.fillText(TOOL_ICON[M.TOOLS[i].key], p.x * k, p.y * k + 0.5);
+        ctx.fillStyle = '#1a1006'; ctx.fillText(TOOL_ICON[M.TOOLS[i].key], X(p.x), Y(p.y) + 0.5);
       }
     }
     // 금줄 자리
@@ -234,7 +243,7 @@ export class Minimap {
     const placed = s.tools.filter(tl => tl.s === 2).length;
     ctx.font = `700 ${Math.round(10 * fs)}px sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = s.ritual >= 0 ? '#ffd070' : '#f0e0c0';
-    ctx.fillText(`${placed}/5`, M.SHRINE.x * k, M.SHRINE.y * k);
+    ctx.fillText(`${placed}/5`, X(M.SHRINE.x), Y(M.SHRINE.y));
     // 다른 플레이어
     const reveal = g.revealPts || [];
     for (const r of g.remotes.values()) {
@@ -247,10 +256,10 @@ export class Minimap {
     if (this.target) {
       const pr = (now / 600) % 1;
       ctx.strokeStyle = `rgba(255,200,110,${1 - pr})`; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(this.target.x * k, this.target.y * k, (4 + pr * 8) * fs, 0, 7); ctx.stroke();
+      ctx.beginPath(); ctx.arc(X(this.target.x), Y(this.target.y), (4 + pr * 8) * fs, 0, 7); ctx.stroke();
     }
     // 나: 바라보는 쪽을 가리키는 삼각형
-    const px = me.x * k, py = me.y * k;
+    const px = X(me.x), py = Y(me.y);
     const fx = -Math.sin(me.yaw), fy = -Math.cos(me.yaw);
     const sz = 6 * fs;
     ctx.fillStyle = H ? '#ffffff' : '#cfe0ff';
@@ -265,8 +274,8 @@ export class Minimap {
       ctx.font = '700 22px "Hiragino Sans","Noto Sans JP","Noto Sans KR",sans-serif';
       ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.fillStyle = '#f2ead6';
       const ja = getLang() === 'ja';
-      const label = (x, y, text) => { ctx.strokeText(text, x * k, y * k); ctx.fillText(text, x * k, y * k); };
-      label(66, 4, t('place_ghostStart'));
+      const label = (x, y, text) => { ctx.strokeText(text, X(x), Y(y)); ctx.fillText(text, X(x), Y(y)); };
+      label(M.GHOST_STARTS[1][0], 4, t('place_ghostStart'));
       // 범례
       const items = [['#ffcd82', 'legend_cand', 'ring'], ['#ffaa46', 'legend_seen'], ['#4a8a54', 'legend_hide'], ['#ffb050', 'legend_lamp'], ['#f0c27a', 'legend_mate']];
       ctx.font = '600 18px "Hiragino Sans","Noto Sans JP","Noto Sans KR",sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';

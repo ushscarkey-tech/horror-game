@@ -5,13 +5,15 @@
 //  - glb : 지금 게임 마을을 그대로 옮긴 3D 참고 모형(glTF, 블렌더에서 바로 가져오기)
 // 좌표: 게임 지도 (x, y)는 x 동쪽, y 남쪽(미터, 0~120). 높이는 h(위쪽).
 //       블렌더(glTF 가져오기와 같은 규칙): X = x, Y = -y, Z = h. 마을은 X 0~120, Y -120~0.
-async function exportMap(seed) {
+async function exportMap(seed, size = 120) {
   const THREE = await import('three');
   const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
   const BGU = await import('three/addons/utils/BufferGeometryUtils.js');
   const M = await import('/shared/map.js');
   const A = await import('/assets.js');
   const { createWorld } = await import('/world.js');
+  M.useMap(size); // 맵 크기(120, 170, 240, 290)
+  const MS = M.MAP_SIZE;
 
   const r3 = (v) => Math.round(v * 1000) / 1000;
   const r2 = (v) => Math.round(v * 100) / 100;
@@ -141,15 +143,18 @@ async function exportMap(seed) {
     }
     return { id: 'W' + i, kind: w.kind, kind_ko: w.kind === 'wall' ? '흙담(기와 얹음)' : '돌담', yard: w.yard, thickness: spec.t, height: spec.h, cap: w.kind === 'wall' ? { type: '기와 얹은 지붕(삼각 단면)', height: 0.38, width: r2(spec.t + 0.55), overhang_each_end: 0.45 } : null, points: w.pts, segments: segs };
   });
-  const trees = (instanced.pine_trunk ? instanced.pine_trunk.instances : []).map((t, i) => ({ id: 'T' + i, x: r3(t.location[0]), y: r3(-t.location[1]), trunk_height: t.scale[2], trunk_scale: t.scale[0], in_map: t.location[0] >= 0 && t.location[0] <= 120 && -t.location[1] >= 0 && -t.location[1] <= 120 }));
+  const trees = (instanced.pine_trunk ? instanced.pine_trunk.instances : []).map((t, i) => ({ id: 'T' + i, x: r3(t.location[0]), y: r3(-t.location[1]), trunk_height: t.scale[2], trunk_scale: t.scale[0], in_map: t.location[0] >= 0 && t.location[0] <= MS && -t.location[1] >= 0 && -t.location[1] <= MS }));
   const forestTrees = M.generateForestTrees(seed);
   const col = M.buildColliders(seed);
 
   const semantic = {
     map_size: M.MAP_SIZE,
+    // 원래 마을(120m) 좌표를 이 크기로 옮기는 규칙: groups 네모 안의 점은 (dx, dy)만큼 옮기고, 그 밖은 scale배
+    map_transform: { scale: M.SCALE, groups: M.getMap(M.MAP_SIZE).MAP_GROUPS },
+    forest_tree_count: M.FOREST_TREE_COUNT,
     ground: {
-      village: { x0: 0, y0: 0, x1: 120, y1: 120, material: '흙(밝은 갈색 #9a8670)' },
-      outer: { size: 520, material: '숲 바닥(#5a4a3a)', note: '마을 바깥 사방' },
+      village: { x0: 0, y0: 0, x1: MS, y1: MS, material: '흙(밝은 갈색 #9a8670)' },
+      outer: { size: 520 + (MS - 120) * 2, material: '숲 바닥(#5a4a3a)', note: '마을 바깥 사방' },
       forest_north: { polygon: M.FOREST_POLY, material: '숲 바닥(#2f3a26 계열)', note: '북쪽 숲. 창귀 출발점과 호랑이 굴이 있다' },
       east_of_stream: { note: '개울 동쪽 2.6m부터는 갈 수 없는 숲 바닥', offset_from_stream_center: 2.6 },
     },
@@ -166,11 +171,12 @@ async function exportMap(seed) {
     clue_board: { ...M.CLUE, facing: 'north(블렌더 +Y)', note: '서당 앞 단서판, 상호작용 반지름 2' },
     caves: M.CAVES.map(c => ({ ...c, note: '호랑이 굴: 바위 돔 반지름 6.2(높이 약 4.8, 바닥 0.6 아래로 묻힘), 남쪽에 입구 구멍(반원 반지름 2), 감옥 반지름 3, 구출 구역(굴 남쪽 4.5m) 반지름 3, 흰 돌 점선 원 반지름 8.6. 잡힌 사람은 갇힌 사람이 적은 굴로 들어간다' })),
     jangseung: M.JANGSEUNG.map(([x, y], i) => ({ x, y, text: i ? '地下女將軍' : '天下大將軍', height: 3.2, radius: 0.32 })),
-    entrance: { x: 58, y: 120, note: '마을 입구(남쪽, 장승 두 개 사이 길)' },
-    human_starts: Array.from({ length: 20 }, (_, i) => { const [x, y] = M.humanStart(i); return { i, x, y }; }),
-    ghost_starts: Array.from({ length: 5 }, (_, i) => { const [x, y] = M.ghostStart(i); return { i, x, y }; }),
+    entrance: { x: M.ENTRANCE[0], y: MS, note: '마을 입구(남쪽, 장승 두 개 사이 길)' },
+    human_starts: Array.from({ length: M.HUMAN_STARTS.length }, (_, i) => { const [x, y] = M.humanStart(i); return { i, x, y }; }),
+    ghost_starts: Array.from({ length: 7 }, (_, i) => { const [x, y] = M.ghostStart(i); return { i, x, y }; }),
     lamps: M.LAMPS.map(([x, y], i) => ({ id: 'L' + i, x, y, lantern_height: M.LAMP_HEIGHT, pole_height: r2(M.LAMP_HEIGHT + 0.5), light_radius: 9 })),
     tools: M.TOOLS.map(t => ({ key: t.key, ko: t.ko, ja: t.ja, spots: t.spots.map(([x, y], k) => ({ x, y, default: k === 0 })) })),
+    herb_spots: [], // 예전 약초 자리(지금 게임에 없음, Godot 내장 맵과 키를 맞추려고 둔다)
     geumjul_spots: M.GEUMJUL.map(g => ({ id: 'J' + g.id, x: g.x, y: g.y, kind: g.kind })),
     hiding_spots: M.HIDING_SPOTS.map(h => ({ ...h, label: 'H' + h.id })),
     bushes: M.BUSHES.map(([x, y, n, spread], i) => ({ x, y, lumps: n, spread, approx_radius: r2(spread * 0.45 + 1.4) })),
@@ -193,11 +199,13 @@ async function exportMap(seed) {
     },
     semantic,
     scene_objects: objects,
-    instanced: Object.values(instanced).map(v => ({ ...v, count: v.instances.length, instances: v.name === 'grass_blade' ? v.instances.map(t => t.location) : v.instances })),
+    // 잎 카드(수천 장, 그래픽 장식)는 자료에서 뺀다
+    instanced: Object.values(instanced).filter(v => !/cards$/.test(v.name)).map(v => ({ ...v, count: v.instances.length, instances: v.name === 'grass_blade' ? v.instances.map(t => t.location) : v.instances })),
   };
 
   // ------------------------------------------------------------ SVG 지도
   const svg = buildSvg(M, { ...semantic, __seed: seed }, instanced, A);
+  if (size !== 120) return { json: JSON.stringify(json), svg, glb: '' }; // 3D 모형은 원래 마을만
 
   // ------------------------------------------------------------ GLB(3D 참고 모형)
   const exp = new THREE.Scene();
@@ -244,7 +252,7 @@ async function exportMap(seed) {
 
 // ================================================================ SVG
 function buildSvg(M, S, inst, A) {
-  const X0 = -36, Y0 = -40, X1 = 158, Y1 = 158; // 바깥 나무까지 보이게
+  const X0 = -36, Y0 = -40, X1 = M.MAP_SIZE + 38, Y1 = M.MAP_SIZE + 38; // 바깥 나무까지 보이게
   const PX = 25; // 1m = 25px
   const f = (v) => (Math.round(v * 100) / 100);
   const pts = (arr) => arr.map(([x, y]) => `${f(x)},${f(y)}`).join(' ');
@@ -267,11 +275,12 @@ function buildSvg(M, S, inst, A) {
   </defs>`);
   // 바탕
   out.push(`<rect x="${X0}" y="${Y0}" width="${X1 - X0}" height="${Y1 - Y0}" fill="#e9e4da"/>`);
-  out.push(`<rect x="0" y="0" width="120" height="120" fill="#f4ecdc" stroke="#6a5a48" stroke-width=".15"/>`);
+  out.push(`<rect x="0" y="0" width="${M.MAP_SIZE}" height="${M.MAP_SIZE}" fill="#f4ecdc" stroke="#6a5a48" stroke-width=".15"/>`);
   // 북쪽 숲, 개울 동쪽
   out.push(`<polygon points="${pts(S.ground.forest_north.polygon)}" fill="url(#forestHatch)" stroke="#6a8a5a" stroke-width=".12"/>`);
   const st = M.STREAM.points;
-  const eastPoly = [[M.streamXAt(17) + 2.6, 17], ...st.map(([x, y]) => [x + 2.6, y]), [120, 120], [120, 17]];
+  const st0 = st[0][1], MSv = M.MAP_SIZE;
+  const eastPoly = [[M.streamXAt(st0) + 2.6, st0], ...st.map(([x, y]) => [x + 2.6, y]), [MSv, MSv], [MSv, st0]];
   out.push(`<polygon points="${pts(eastPoly)}" fill="url(#noGo)" stroke="none"/>`);
   // 격자 1m / 5m / 10m
   const g = [];
@@ -369,7 +378,7 @@ function buildSvg(M, S, inst, A) {
   out.push(dots('cave_boulder', '#8a8478', t => t.scale[0] * 0.9));
   // 장승, 입구, 출발점
   for (const j of S.jangseung) out.push(`<circle cx="${j.x}" cy="${j.y}" r=".32" fill="#6e5440" stroke="#1e1915" stroke-width=".1"/>` + T(j.x, j.y - 0.8, `장승 ${j.text}`, 0.5));
-  out.push(T(58, 121.6, '▲ 마을 입구 (58,120)', 0.9, { weight: 700 }));
+  out.push(T(M.ENTRANCE[0], M.MAP_SIZE + 1.6, `▲ 마을 입구 (${M.ENTRANCE[0]},${M.MAP_SIZE})`, 0.9, { weight: 700 }));
   for (const h of S.human_starts) out.push(`<circle cx="${h.x}" cy="${h.y}" r=".35" fill="#e0a040" stroke="#7a4a10" stroke-width=".06"/><text x="${h.x}" y="${h.y + 0.15}" font-size=".4" text-anchor="middle" fill="#3a2000">${h.i}</text>`);
   out.push(T(60.5, 115, '사람 출발점 0~19', 0.55, { cls: 'sm' }));
   for (const gs of S.ghost_starts) out.push(`<circle cx="${gs.x}" cy="${gs.y}" r=".45" fill="#9fb0d0" stroke="#2a3a5a" stroke-width=".06"/><text x="${gs.x}" y="${gs.y + 0.15}" font-size=".45" text-anchor="middle">${gs.i}</text>`);
@@ -391,7 +400,7 @@ function buildSvg(M, S, inst, A) {
   });
   // 등불, 약초, 도구 후보지
   for (const l of S.lamps) out.push(`<circle cx="${l.x}" cy="${l.y}" r="${l.light_radius}" fill="rgba(255,170,60,.06)" stroke="rgba(220,130,30,.4)" stroke-width=".05"/><circle cx="${l.x}" cy="${l.y}" r=".45" fill="#ffa030" stroke="#7a3a00" stroke-width=".08"/>` + T(l.x, l.y - 0.7, `${l.id} 등불 h${l.lantern_height}`, 0.55, { weight: 700, fill: '#7a3a00' }));
-  for (const e of S.herb_spots) out.push(`<path d="M ${e.x} ${e.y - 0.5} L ${e.x + 0.4} ${e.y + 0.3} L ${e.x - 0.4} ${e.y + 0.3} Z" fill="#3aa060"/>` + T(e.x, e.y + 1.1, `${e.id} 약초`, 0.5, { fill: '#1a6a30' }));
+  for (const e of S.herb_spots || []) out.push(`<path d="M ${e.x} ${e.y - 0.5} L ${e.x + 0.4} ${e.y + 0.3} L ${e.x - 0.4} ${e.y + 0.3} Z" fill="#3aa060"/>` + T(e.x, e.y + 1.1, `${e.id} 약초`, 0.5, { fill: '#1a6a30' }));
   const tc = { siru: '#8a3a90', soegarak: '#3a5a9a', dol: '#5a5a5a', maesil: '#2a8a4a', ssal: '#b08a20' };
   for (const t of S.tools) t.spots.forEach((s, k) => out.push(`<rect x="${s.x - 0.35}" y="${s.y - 0.35}" width=".7" height=".7" fill="${tc[t.key]}" transform="rotate(45 ${s.x} ${s.y})"/>` + T(s.x, s.y + 1.1, `${t.ko} ${'①②③④⑤⑥'[k]}${s.default ? ' 기본' : ''}`, 0.5, { fill: tc[t.key], weight: 700 })));
   // 충돌체(빨간 점선)

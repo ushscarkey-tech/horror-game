@@ -1,11 +1,13 @@
 // 접속 화면과 로비 뒤에서 마을 위를 천천히 도는 배경.
 import * as THREE from 'three';
 import { createWorld } from './world.js';
+import * as M from '/shared/map.js';
 import { makeRenderer, View, getQuality } from './post.js';
 import { makeGhostModel, animateGhost } from './assets.js';
 
 export class Backdrop {
   constructor() {
+    M.useMap(M.BASE_SIZE); // 배경은 늘 원래 마을(판이 끝나고 로비로 돌아왔을 때도)
     const el = document.getElementById('backdrop');
     this.quality = getQuality();
     this.renderer = makeRenderer(el, this.quality);

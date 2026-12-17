@@ -1,11 +1,13 @@
 // Godot 설치판이 시작할 때 받아 가는 데이터(/api/godot).
 // - rules: server/config.js 값(함수는 빠짐) + 금줄 자리. Godot는 이름이 같은 값만 덮어쓴다.
 // - godot: Godot판에만 있는 값(혼자 연습 판 길이 등).
-// - map: docs/map/geumeumgol_map.json을 Godot 형식으로 줄인 것(semantic 그대로, instanced는 이름별 {p, r, s, c}).
+// - map: docs/map/geumeumgol_map.json을 Godot 형식으로 줄인 것(semantic 그대로, instanced는 이름별 {p, r, s, c}). 120m 맵.
+// - maps: 다른 맵 크기({"170": map, ...}, docs/map/sizes/geumeumgol_map_<크기>.json). 판이 시작될 때 서버가 알려 주는 크기를 쓴다.
 // - update: public/godot/manifest.json. 새 게임 데이터(PCK)가 있으면 Godot가 그것만 받아서 얹는다.
 // 서버를 다시 띄우면(배포하면) 다시 읽는다.
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from './config.js';
 import * as M from './map.js';
@@ -44,18 +46,30 @@ function readJson(rel) {
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8')); } catch { return null; }
 }
 
-let cached = null;
+let cached = null, cachedGz = null;
+/** gzip으로 줄인 응답 본문(맵이 여러 개라 크다). Godot HTTPRequest는 gzip을 알아서 푼다. */
+export function godotPayloadGz() {
+  if (!cachedGz) cachedGz = zlib.gzipSync(godotPayload(), { level: 9 });
+  return cachedGz;
+}
 /** 응답 본문(JSON 문자열). 처음 한 번 만들고 계속 쓴다. */
 export function godotPayload() {
   if (cached) return cached;
   const mapSrc = readJson('docs/map/geumeumgol_map.json');
   let map = null;
   try { map = mapSrc ? godotMap(mapSrc) : null; } catch (e) { console.error('godot map', e); }
+  const maps = {};
+  for (const size of M.MAP_SIZES) {
+    if (size === M.BASE_SIZE) continue;
+    const src = readJson(`docs/map/sizes/geumeumgol_map_${size}.json`);
+    try { if (src) maps[size] = godotMap(src); } catch (e) { console.error('godot map', size, e); }
+  }
   const body = {
     v: 1,
     rules: godotRules(),
     godot: GODOT_RULES,
     map,
+    maps,
     update: readJson('public/godot/manifest.json'),
   };
   cached = JSON.stringify(body);

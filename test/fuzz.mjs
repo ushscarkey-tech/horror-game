@@ -23,7 +23,7 @@ for (let g = 0; g < N; g++) {
   const room = { onMatchEnd: (w, r) => { ended = { w, r }; } };
   const io = { send: (id, m) => sent.push([id, m]), broadcast: (m) => sent.push(['*', m]), connected: () => true };
   const bots = g % 3 === 0;
-  const m = new Match(room, players, { duration: 240, ghosts: 'auto', bots, seed, ghostDelay: 10 }, io);
+  const m = new Match(room, players, { duration: 240, ghosts: 'auto', bots, seed, ghostDelay: 10, mapSize: [120, 170, 240, 290][g % 4] }, io);
   const cl = new Map(); // 클라이언트 흉내 상태
   for (const p of m.ps.values()) if (!p.bot) cl.set(p.id, { x: p.x, y: p.y, tp: p.tp, goal: null, hold: null });
   let tick = 0;
@@ -44,11 +44,11 @@ for (let g = 0; g < N; g++) {
             c.started = false;
             const opts = [];
             m.tools.forEach((t, i) => { if (t.state === 'ground') opts.push([t.x, t.y, 'pickup', i]); });
-            if (p.carry.length || m.ritualOpen) opts.push([M.SHRINE.x + 1, M.SHRINE.y + 1, p.carry.length ? 'place' : 'ritual', -1]);
-            if (m.sab.geumjul) M.GEUMJUL.forEach(s => opts.push([s.x, s.y, 'geumjul', s.id]));
-            M.CAVES.forEach(cv => { if (m.humans().some(q => q.jailed)) opts.push([cv.rescue.x, cv.rescue.y, 'rescue', -1]); });
+            if (p.carry.length || m.ritualOpen) opts.push([m.M.SHRINE.x + 1, m.M.SHRINE.y + 1, p.carry.length ? 'place' : 'ritual', -1]);
+            if (m.sab.geumjul) m.M.GEUMJUL.forEach(s => opts.push([s.x, s.y, 'geumjul', s.id]));
+            m.M.CAVES.forEach(cv => { if (m.humans().some(q => q.jailed)) opts.push([cv.rescue.x, cv.rescue.y, 'rescue', -1]); });
             (m.sab.wisps || []).forEach((w, i) => { if (!w.gone) opts.push([w.x, w.y, 'pickup', 100 + i]); });
-            const s = M.HIDING_SPOTS[Math.floor(rnd() * M.HIDING_SPOTS.length)];
+            const s = m.M.HIDING_SPOTS[Math.floor(rnd() * m.M.HIDING_SPOTS.length)];
             opts.push([s.x, s.y, 'hide', s.id]);
             c.goal = opts[Math.floor(rnd() * opts.length)];
           }
@@ -71,11 +71,11 @@ for (let g = 0; g < N; g++) {
           for (const h of hs) { const dd = dist(c.x, c.y, h.x, h.y); if (dd < bd) { bd = dd; best = h; } }
           if (best && bd > 0.3 && bd < 10) {
             const sp = C.SPEED_GHOST * 0.05 * 0.6, nx = c.x + (best.x - c.x) / bd * sp, ny = c.y + (best.y - c.y) / bd * sp;
-            [c.x, c.y] = M.resolveMove(nx, ny, C.PLAYER_RADIUS, m.col, true);
+            [c.x, c.y] = m.M.resolveMove(nx, ny, C.PLAYER_RADIUS, m.col, true);
           }
           m.onPos(id, { x: c.x, y: c.y, tp: c.tp });
           if (rnd() < 0.005) m.onAbility(id, { kind: ['sabGeumjul', 'sabFog', 'sabWisp', p.ability && p.ability.kind][Math.floor(rnd() * 4)], x: c.x, y: c.y });
-          if (rnd() < 0.003) { const s = M.HIDING_SPOTS.find(s => dist(c.x, c.y, s.x, s.y) < 1.8); if (s) m.onInteract(id, { kind: 'search', id: s.id }); }
+          if (rnd() < 0.003) { const s = m.M.HIDING_SPOTS.find(s => dist(c.x, c.y, s.x, s.y) < 1.8); if (s) m.onInteract(id, { kind: 'search', id: s.id }); }
         }
       }
       m.tick(0.05);
@@ -92,10 +92,10 @@ for (let g = 0; g < N; g++) {
       }
       for (const p of m.ps.values()) {
         for (const ti of p.carry) if (m.tools[ti].by !== p.id) bad('carry list stale', { g, p: p.id });
-        if (p.jailed) { const cv = M.nearestCave(p.x, p.y); if (dist(p.x, p.y, cv.x, cv.y) > cv.jail + 0.2) bad('jailed outside cave', { g, p: p.id, x: p.x, y: p.y }); }
+        if (p.jailed) { const cv = m.M.nearestCave(p.x, p.y); if (dist(p.x, p.y, cv.x, cv.y) > cv.jail + 0.2) bad('jailed outside cave', { g, p: p.id, x: p.x, y: p.y }); }
         if (p.jailed && p.hidden !== null) bad('jailed and hidden', { g });
         if (!Number.isFinite(p.x)) bad('player NaN', { g });
-        if (p.role === 'ghost' && p.bot) { const inHouse = M.BUILDINGS.some(b => p.x > b.x + 0.5 && p.x < b.x + b.w - 0.5 && p.y > b.y + 0.5 && p.y < b.y + b.h - 0.5); if (inHouse) bad('bot ghost inside building', { g, x: p.x, y: p.y }); }
+        if (p.role === 'ghost' && p.bot) { const inHouse = m.M.BUILDINGS.some(b => p.x > b.x + 0.5 && p.x < b.x + b.w - 0.5 && p.y > b.y + 0.5 && p.y < b.y + b.h - 0.5); if (inHouse) bad('bot ghost inside building', { g, x: p.x, y: p.y }); }
       }
       if (m.ritualOpen && !m.tools.every(t => t.state === 'placed')) bad('ritualOpen but tool not placed', { g });
     }

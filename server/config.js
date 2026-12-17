@@ -7,9 +7,14 @@ export const CONFIG = {
   SEND_HZ: 20,                 // 클라이언트가 자기 위치를 보내는 주기
   INTERP_DELAY_MS: 100,        // 받은 위치를 보간할 때 지연
   MAX_PLAYERS: 13,            // 기본 최대 인원(방장이 로비에서 바꾼다)
-  MAX_PLAYERS_LIMIT: 20,      // 서버가 받는 최대 인원 상한
-  MAX_PLAYER_CHOICES: [4, 6, 8, 10, 13, 16, 20],
-  GHOST_CHOICES: [1, 2, 3, 4, 5],
+  MAX_PLAYERS_LIMIT: 30,      // 서버가 받는 최대 인원 상한(map.js START_SLOTS와 같게)
+  MAX_PLAYER_CHOICES: [4, 6, 8, 10, 13, 16, 20, 24, 30],
+  GHOST_CHOICES: [1, 2, 3, 4, 5, 6, 7],
+  // 맵 크기(m, map.js MAP_SIZES). 'auto'는 시작할 때 인원에 맞춰 1인당 넓이가 MAP_AREA_PER_PLAYER에 가깝게 고른다
+  // (120m 맵에 5명이 하던 느낌 = 1인당 약 2880㎡: 10명 170m, 20명 240m, 29명 290m)
+  MAP_SIZE_CHOICES: ['auto', 120, 170, 240, 290],
+  MAP_SIZE_DEFAULT: 'auto',
+  MAP_AREA_PER_PLAYER: 2880,
   MIN_PLAYERS: 2,              // 봇 채우기를 켜면 1명으로도 시작
   ROOM_CODE_CHARS: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
   ROOM_CODE_LEN: 4,
@@ -26,7 +31,7 @@ export const CONFIG = {
   FINAL_BELL_EVERY_S: 15,
   // 의식에 필요한 사람 수: 사람이 2~6명이면 2명, 7명 이상이면 3명(남은 사람이 더 적으면 남은 사람 모두)
   ritualNeed(n) { return n <= 1 ? 1 : n <= 6 ? 2 : 3; },
-  ghostCountAuto(n) { return n <= 5 ? 1 : n <= 9 ? 2 : n <= 14 ? 3 : n <= 17 ? 4 : 5; },
+  ghostCountAuto(n) { return n <= 5 ? 1 : n <= 9 ? 2 : n <= 14 ? 3 : n <= 17 ? 4 : n <= 20 ? 5 : n <= 25 ? 6 : 7; },
   // 시작 전 전설 이야기(모두가 준비를 누르면 일찍 시작)
   INTRO_SECONDS: 150,         // 역할, 전설, 마을 둘러보기, 규칙(모두 준비하면 일찍 끝)
   INTRO_READY_COUNTDOWN_S: 4,
@@ -81,7 +86,7 @@ export const CONFIG = {
   RITUAL_RADIUS: 5,
   RITUAL_HOLD_S: 8,
   RITUAL_DECAY_PER_S: 0.5,     // 인원이 모자랄 때 줄어드는 속도(초당)
-  // 도구 자리 조건(m). 기획서는 35/30/25였지만 그러면 맞는 조합이 거의 없어 매판 같은 자리만 나왔다.
+  // 도구 자리 조건(m, 120m 맵 기준. 큰 맵에서는 맵 배율만큼 늘린다). 기획서는 35/30/25였지만 그러면 맞는 조합이 거의 없어 매판 같은 자리만 나왔다.
   // 지금 후보지(도구마다 6곳)로 25/20/20이면 맞는 조합이 1350가지다.
   TOOL_MIN_GAP: 25,
   TOOL_FROM_HUMAN_START: 20,
@@ -97,7 +102,7 @@ export const CONFIG = {
   TOOL_GUARD_S: 15,
   TOOL_GUARD_WARN_S: 9,
   TOOL_GUARD_DECAY_PER_S: 1,
-  TOOL_GUARD_MOVE_MIN: 20,     // 옮겨 갈 자리는 원래 자리와 창귀들에게서 이만큼은 떨어진 곳(없으면 창귀에게서 가장 먼 곳)
+  TOOL_GUARD_MOVE_MIN: 20,     // (120m 맵 기준, 맵 배율만큼 늘린다) 옮겨 갈 자리는 원래 자리와 창귀들에게서 이만큼은 떨어진 곳(없으면 창귀에게서 가장 먼 곳)
   CLUE_RADIUS: 2,
 
   // ---- 숨기와 수색 ----

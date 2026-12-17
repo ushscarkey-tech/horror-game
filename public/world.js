@@ -19,6 +19,8 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   const high = quality === 'high';
   const rnd = M.mulberry32(seed);
   const W = { scene, quality };
+  // 맵 크기(판마다 다를 수 있다). 원래 마을(120m) 기준 값은 SC(배율)를 곱하고, 가운데는 MC를 쓴다
+  const MS = M.MAP_SIZE, MC = MS / 2, SC = M.SCALE, GROW = MS - 120;
 
   // ---------------------------------------------------------------- 하늘
   S.fog = new THREE.FogExp2(A.COLORS.sky0.getHex(), 0.055);
@@ -71,7 +73,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
       oct.forEach(([f, p], k) => { h += Math.sin(a * f + p) * hVar / (k + 1.3); });
       // 북쪽(호랑이 굴 쪽)이 더 높고 험하다
       h += Math.max(0, -Math.sin(a)) * hVar * 0.9;
-      const x = 60 + Math.cos(a) * radius, z = 60 + Math.sin(a) * radius;
+      const x = MC + Math.cos(a) * radius, z = MC + Math.sin(a) * radius;
       pos.push(x, -10, z, x, Math.max(4, h), z);
       if (i < n) { const b = i * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); }
     }
@@ -82,8 +84,8 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     ridges.add(m);
     return m;
   };
-  W.farRidge = mkRidge(250, 52, 24, 0x0a0e19, 3);
-  W.nearRidge = mkRidge(175, 30, 14, 0x05070c, 4);
+  W.farRidge = mkRidge(250 + GROW * 0.75, 52 + GROW * 0.12, 24, 0x0a0e19, 3);
+  W.nearRidge = mkRidge(175 + GROW * 0.75, 30 + GROW * 0.08, 14, 0x05070c, 4);
   L('mountain_ridges');
   S.add(ridges);
 
@@ -98,8 +100,8 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   };
   // 달빛(설명 장면에서만 켠다): 마을 전체가 푸르스름하게 보이도록 위에서 비추는 빛
   W.moon = new THREE.DirectionalLight(0xb8c8ff, 0);
-  W.moon.position.set(30, 80, 20);
-  W.moon.target.position.set(60, 0, 70);
+  W.moon.position.set(MC - 30, 80, MC - 40);
+  W.moon.target.position.set(MC, 0, MC + 10);
   S.add(W.moon, W.moon.target);
   // amount: 0(게임 중) ~ 1(설명 장면). 게임 중에도 길과 지붕이 보일 만큼 옅은 달빛을 남긴다
   W.playMoon = 2.4;
@@ -111,12 +113,16 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   };
 
   // ---------------------------------------------------------------- 땅
-  const out = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), A.lambert(0x5a4a3a, { map: A.texRep(TX.forestFloor(), 90, 90) }));
-  out.rotation.x = -Math.PI / 2; out.position.set(60, -0.02, 60);
+  const outSize = 520 + GROW * 2;
+  const out = new THREE.Mesh(new THREE.PlaneGeometry(outSize, outSize), A.lambert(0x5a4a3a, { map: A.texRep(TX.forestFloor(), 90 * outSize / 520, 90 * outSize / 520) }));
+  out.rotation.x = -Math.PI / 2; out.position.set(MC, -0.02, MC);
   L('ground_outer');
   S.add(out);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(M.MAP_SIZE, M.MAP_SIZE), A.lambert(0x9a8670, { map: TX.dirt() }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(60, 0, 60);
+  const dirt = TX.dirt();
+  let dirtMap = dirt;
+  if (SC !== 1) { dirtMap = dirt.clone(); dirtMap.repeat.copy(dirt.repeat).multiplyScalar(SC); dirtMap.needsUpdate = true; } // 큰 맵에서도 흙 무늬 크기가 같게
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(MS, MS), A.lambert(0x9a8670, { map: dirtMap }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(MC, 0, MC);
   L('ground_village');
   S.add(ground);
   W.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -148,14 +154,15 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   S.add(A.instanced(new THREE.CircleGeometry(M.STREAM.width / 2, 18).rotateX(-Math.PI / 2), water, st, ([x, y]) => ({ x, y: 0.005, z: y })));
   // 개울가 돌
   const bankStones = [];
-  for (let i = 0; i < 70; i++) {
-    const y = 17 + rnd() * 103, side = rnd() < 0.5 ? -1 : 1;
+  const st0 = st[0][1];
+  for (let i = 0; i < Math.round(70 * SC); i++) {
+    const y = st0 + rnd() * (MS - st0), side = rnd() < 0.5 ? -1 : 1;
     bankStones.push([M.streamXAt(y) + side * (M.STREAM.width / 2 + 0.1 + rnd() * 0.4), y, 0.2 + rnd() * 0.35, rnd()]);
   }
   L('stream_bank_stone');
   S.add(A.instanced(A.rockGeometry(9, 1, 0.3), A.lambert(0x6a6862, { map: TX.stoneTex() }), bankStones, ([x, y, s, r]) => ({ x, y: s * 0.3, z: y, sx: s * 1.3, sy: s * 0.7, sz: s, ry: r * 6 })));
   // 개울 동쪽(갈 수 없는 곳)
-  const eastShape = new THREE.Shape([new THREE.Vector2(M.streamXAt(17) + 2.6, -17), ...st.map(([x, y]) => new THREE.Vector2(x + 2.6, -y)), new THREE.Vector2(130, -120), new THREE.Vector2(130, -17)]);
+  const eastShape = new THREE.Shape([new THREE.Vector2(M.streamXAt(st0) + 2.6, -st0), ...st.map(([x, y]) => new THREE.Vector2(x + 2.6, -y)), new THREE.Vector2(MS + 10, -MS), new THREE.Vector2(MS + 10, -st0)]);
   const east = new THREE.Mesh(new THREE.ShapeGeometry(eastShape), forestMat);
   east.rotation.x = -Math.PI / 2; east.position.y = 0.012;
   L('ground_east_of_stream');
@@ -166,16 +173,16 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     ...M.generateForestTrees(seed).map(tr => ({ x: tr.x, y: tr.y, s: tr.s, r: tr.r })),
     ...M.EDGE_TREES.map(([x, y]) => ({ x, y, s: 0.9 + rnd() * 0.3, r: rnd() })),
   ];
-  const ring = high ? 60 : 40;
+  const ring = Math.round((high ? 60 : 40) * SC);
   for (let i = 0; i < ring; i++) {
-    const side = i % 4, k = rnd() * 150 - 15, d = 3 + rnd() * (high ? 30 : 18);
-    const x = side === 0 ? k : side === 1 ? 120 + d : side === 2 ? k : -d;
-    const y = side === 0 ? -d : side === 1 ? k : side === 2 ? 120 + d : k;
-    if (side === 1 && y > 17 && y < 120) continue; // 개울 쪽은 아래에서 따로
+    const side = i % 4, k = rnd() * (MS + 30) - 15, d = 3 + rnd() * (high ? 30 : 18);
+    const x = side === 0 ? k : side === 1 ? MS + d : side === 2 ? k : -d;
+    const y = side === 0 ? -d : side === 1 ? k : side === 2 ? MS + d : k;
+    if (side === 1 && y > st0 && y < MS) continue; // 개울 쪽은 아래에서 따로
     trees.push({ x, y, s: 0.8 + rnd() * 0.7, r: rnd() });
   }
-  for (let i = 0; i < 12; i++) {
-    const y = 20 + rnd() * 110, x = M.streamXAt(Math.min(y, 120)) + 5 + rnd() * 18;
+  for (let i = 0; i < Math.round(12 * SC); i++) {
+    const y = st0 + 3 + rnd() * (MS - st0 + 10), x = M.streamXAt(Math.min(y, MS)) + 5 + rnd() * 18;
     trees.push({ x, y, s: 0.8 + rnd() * 0.5, r: rnd() });
   }
   W.treeCount = trees.length;
@@ -388,9 +395,11 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     const blades = [];
     const inRect = (x, y, x0, y0, x1, y1, m = 0) => x > x0 - m && x < x1 + m && y > y0 - m && y < y1 + m;
     const gr = M.mulberry32(seed + 99);
-    for (let tries = 0; blades.length < 3600 && tries < 30000; tries++) {
-      const x = gr() * 120, y = gr() * 120;
-      if (x > M.streamXAt(Math.max(y, 17)) - 3) continue;
+    // 풀은 넓이만큼 늘리되 너무 많아지지 않게 상한(큰 맵은 조금 성기게)
+    const nBlades = Math.round(3600 * Math.min(SC * SC, 3));
+    for (let tries = 0; blades.length < nBlades && tries < nBlades * 9; tries++) {
+      const x = gr() * MS, y = gr() * MS;
+      if (x > M.streamXAt(Math.max(y, st0)) - 3) continue;
       if (inRect(x, y, Y.x0, Y.y0, Y.x1, Y.y1, -2) && gr() < 0.85) continue;
       if (M.BUILDINGS.some(b => inRect(x, y, b.x, b.y, b.x + b.w, b.y + b.h + 1.6, 0.6))) continue;
       let onPath = false;
@@ -417,12 +426,13 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   if (high) {
     const mt = TX.mistTex();
     // 한쪽에 몰리지 않게 격자에 고르게 흩어 놓는다(6x6 칸마다 하나, 칸 안에서만 조금 어긋남)
-    for (let i = 0; i < 36; i++) {
+    const mg = Math.round(6 * SC), cell = MS / mg;
+    for (let i = 0; i < mg * mg; i++) {
       const base = 0.06 + rnd() * 0.03;
       const m = new THREE.Sprite(new THREE.SpriteMaterial({ map: mt, color: 0x5a6680, transparent: true, opacity: base, depthWrite: false, fog: true }));
       const sz = 12 + rnd() * 8;
       m.scale.set(sz, sz * 0.3, 1);
-      const cx = (i % 6) * 26 - 12 + rnd() * 14, cz = Math.floor(i / 6) * 26 - 12 + rnd() * 14;
+      const cx = (i % mg) * cell * 1.08 - 12 + rnd() * 14, cz = Math.floor(i / mg) * cell * 1.08 - 12 + rnd() * 14;
       m.position.set(cx, 0.6 + rnd() * 0.6, cz);
       m.userData = { vx: (rnd() - 0.5) * 0.25, vz: (rnd() - 0.5) * 0.25, base };
       L('mist_sprite');
@@ -433,7 +443,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
 
   // ---------------------------------------------------------------- 떠도는 혼불(굴, 호식총, 당산나무 근처)
   const wispPos = [], wispBase = [];
-  const centers = [...M.CAVES.map(c => [c.x, c.y + 4, 14]), [Sh.x, Sh.y, 8], [D.x, D.y, 7], [36, 22, 8], [100, 30, 10]];
+  const centers = [...M.CAVES.map(c => [c.x, c.y + 4, 14]), [Sh.x, Sh.y, 8], [D.x, D.y, 7], [...M.mapPoint(36, 22), 8], [...M.mapPoint(100, 30), 10]];
   for (const [cx, cy, n] of centers) for (let i = 0; i < n; i++) {
     const a = rnd() * TAU, d = 1 + rnd() * 6;
     wispBase.push(cx + Math.cos(a) * d, 0.6 + rnd() * 2.6, cy + Math.sin(a) * d, rnd() * TAU);
@@ -447,21 +457,39 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   W.wisps = { pts: wisps, base: wispBase };
 
   // ---------------------------------------------------------------- 등불
+  // 등불 빛(PointLight)은 많으면 모든 재질이 느려지므로, 큰 맵에서는 빛을 LAMP_LIGHTS개만 두고
+  // 카메라에서 가까운 켜진 등불로 옮겨 단다(먼 등불은 등갓의 빛 번짐만 보인다).
+  const LAMP_LIGHTS = 8;
   W.lamps = M.LAMPS.map(([x, y], i) => {
     L('lamp_post');
     const g = A.makeLampModel(); g.position.set(x, 0, y); g.rotation.y = i * 1.3; S.add(g);
+    g.updateMatrixWorld(true);
+    return { g, at: g.localToWorld(new THREE.Vector3(0.42, M.LAMP_HEIGHT + 0.12, 0)), light: null, on: true };
+  });
+  const lampPool = Array.from({ length: Math.min(LAMP_LIGHTS, W.lamps.length) }, (_, i) => {
     const light = new THREE.PointLight(A.COLORS.lamp, A.COLORS.lampPower, 10, 1.3);
-    light.position.copy(g.localToWorld(new THREE.Vector3(0.42, M.LAMP_HEIGHT + 0.12, 0)));
     L('lamp_light');
     S.add(light);
-    return { g, light, on: true };
+    if (W.lamps.length <= LAMP_LIGHTS) { W.lamps[i].light = light; light.position.copy(W.lamps[i].at); }
+    return light;
   });
+  const pooled = W.lamps.length > LAMP_LIGHTS;
+  let lampPickAt = -1;
+  const pickLampLights = (cam) => {
+    const lit = W.lamps.filter(l => l.on).map(l => [l, (l.at.x - cam.x) ** 2 + (l.at.z - cam.z) ** 2]).sort((a, b) => a[1] - b[1]);
+    for (const l of W.lamps) l.light = null;
+    lampPool.forEach((light, i) => {
+      const e = lit[i];
+      if (e) { light.position.copy(e[0].at); light.intensity = A.COLORS.lampPower; e[0].light = light; } else light.intensity = 0;
+    });
+  };
   W.setLamp = (i, on) => {
     const L = W.lamps[i];
     L.on = on;
-    L.light.intensity = on ? A.COLORS.lampPower : 0;
+    if (L.light && !pooled) L.light.intensity = on ? A.COLORS.lampPower : 0;
     L.g.userData.box.material = on ? L.g.userData.capMat : L.g.userData.offMat;
     L.g.userData.glow.visible = on;
+    lampPickAt = -1;
   };
 
   // ---------------------------------------------------------------- 도구, 도깨비불(가짜 도구)
@@ -496,14 +524,15 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   };
   W.update = (t, dt, camera) => {
     sky.position.copy(camera.position);
+    if (pooled && (lampPickAt < 0 || t - lampPickAt > 0.5)) { lampPickAt = t; pickLampLights(camera.position); }
     stars.position.copy(camera.position);
     waterTex.offset.y = -t * 0.04;
     if (W.grassUniform) W.grassUniform.value = t;
     F.windTime.value = t;
     for (const m of W.mists) {
       m.position.x += m.userData.vx * dt; m.position.z += m.userData.vz * dt;
-      if (m.position.x < -20) m.position.x = 140; if (m.position.x > 140) m.position.x = -20;
-      if (m.position.z < -20) m.position.z = 140; if (m.position.z > 140) m.position.z = -20;
+      if (m.position.x < -20) m.position.x = MS + 20; if (m.position.x > MS + 20) m.position.x = -20;
+      if (m.position.z < -20) m.position.z = MS + 20; if (m.position.z > MS + 20) m.position.z = -20;
       // 가까이 가면 서서히 옅어진다: 안개 덩어리 안으로 들어가 갑자기 뿌옇게 되는 일이 없게
       const d = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
       const near = Math.min(1, Math.max(0, (d - 7) / 13));
