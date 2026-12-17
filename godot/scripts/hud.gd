@@ -37,6 +37,7 @@ var map_draw: Control
 var minimap: Control   # 오른쪽 위 작은 지도(내 주변). main.gd가 그린다
 var crosshair: Control
 var btns := {}
+var setup_ui: SetupUI   # 언어·안내·소리 설정(처음 켤 때 자동으로 열림)
 var quality := 1
 var practice_map := 120
 
@@ -61,6 +62,12 @@ func _ready() -> void:
 	lobby.visible = false
 	root.add_child(lobby)
 	lobby.build(font_title, func(k, cb): return _btn(k, cb))
+	setup_ui = SetupUI.new()
+	root.add_child(setup_ui)
+	setup_ui.build(font_title, func(k, cb): return _btn(k, cb), null)
+	setup_ui.lang_changed.connect(func():
+		refresh_text()
+		lang_changed.emit())
 	fade = ColorRect.new()
 	fade.color = Color(0, 0, 0, 0)
 	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -286,10 +293,7 @@ func _title_ui() -> void:
 		quality = (quality + 2) % 3
 		quality_changed.emit(quality)
 		refresh_text()))
-	v.add_child(_btn("language", func():
-		I18n.lang = "ja" if I18n.lang == "ko" else "ko"
-		refresh_text()
-		lang_changed.emit()))
+	v.add_child(_btn("settings", func(): setup_ui.open(0)))
 	v.add_child(_btn("quit", func(): get_tree().quit()))
 	# 버전과 데이터 출처(서버에서 받았는지), 자동 업데이트 소식
 	var ver := _lbl(14, Color(PAPER, 0.45))
@@ -382,7 +386,7 @@ func refresh_text() -> void:
 	btns["multi"].text = I18n.t("multi")
 	btns["pmap"].text = "%s: %s" % [I18n.t("practice_map"), I18n.t("map_%d" % practice_map)]
 	btns["graphics"].text = "%s: %s" % [I18n.t("graphics"), I18n.t("g%d" % quality)]
-	btns["language"].text = I18n.t("language")
+	btns["settings"].text = I18n.t("settings")
 	btns["quit"].text = I18n.t("quit")
 	btns["again"].text = I18n.t("again")
 	btns["menu"].text = I18n.t("menu")

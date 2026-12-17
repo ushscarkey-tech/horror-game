@@ -117,6 +117,22 @@ func _ready() -> void:
 	add_child(sfx)
 	ghost.add_child(sfx.breath)
 	sfx.start_ambient()
+	sfx.set_output(snd_out == "speakers")
+	var su: SetupUI = hud.setup_ui
+	su.main = self
+	su.master = vol_master
+	su.amb = vol_amb
+	su.out = snd_out
+	su.audio_changed.connect(func():
+		vol_master = su.master
+		vol_amb = su.amb
+		snd_out = su.out
+		Sfx.set_volumes(vol_master, vol_amb)
+		sfx.set_output(snd_out == "speakers")
+		_save_settings())
+	su.done.connect(func():
+		setup_done = true
+		_save_settings())
 	online = Online.new()
 	add_child(online)
 	online.setup(self, hud.lobby)
@@ -128,6 +144,12 @@ func _ready() -> void:
 	intro.setup(self)
 	_apply_quality()
 	go_title()
+	# 처음 켰을 때는 언어부터 고르게 한다(웹판 첫 화면 설정과 같음)
+	var shooting := false
+	for a in OS.get_cmdline_user_args():
+		shooting = shooting or a.begins_with("--shot")
+	if not setup_done and not shooting and DisplayServer.get_name() != "headless":
+		su.open(0)
 	# 자동 스크린샷(개발용): --shot=파일경로 --shotpos=x,y,yaw,pitch
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
@@ -250,18 +272,32 @@ func _light_fade(l: Light3D, at: float) -> void:
 	l.distance_fade_length = 8.0
 	l.distance_fade_shadow = at * 0.6
 
+var vol_master := 0.8
+var vol_amb := 0.7
+var snd_out := "phones"
+var setup_done := false
+
 func _load_settings() -> void:
 	var cf := ConfigFile.new()
 	if cf.load("user://settings.cfg") == OK:
 		quality = cf.get_value("g", "quality2", 1)
 		I18n.lang = cf.get_value("g", "lang", "ko")
 		practice_size = int(cf.get_value("g", "practice_map", 120))
+		vol_master = float(cf.get_value("g", "vol_master", 0.8))
+		vol_amb = float(cf.get_value("g", "vol_amb", 0.7))
+		snd_out = str(cf.get_value("g", "out", "phones"))
+		setup_done = bool(cf.get_value("g", "setup_done", false))
+	Sfx.set_volumes(vol_master, vol_amb)
 
 func _save_settings() -> void:
 	var cf := ConfigFile.new()
 	cf.set_value("g", "quality2", quality)
 	cf.set_value("g", "lang", I18n.lang)
 	cf.set_value("g", "practice_map", practice_size)
+	cf.set_value("g", "vol_master", vol_master)
+	cf.set_value("g", "vol_amb", vol_amb)
+	cf.set_value("g", "out", snd_out)
+	cf.set_value("g", "setup_done", setup_done)
 	cf.save("user://settings.cfg")
 
 # ------------------------------------------------------------------ 흐름
@@ -1006,7 +1042,16 @@ func _auto_shot(prefix: String) -> void:
 	var k := 0
 	for item in lst.split(";"):
 		if item == "title":
+			hud.setup_ui.visible = false
 			go_title()
+		elif item.begins_with("setup"):
+			# setup0..2 = 언어·안내·소리 단계, setupja2처럼 ja를 붙이면 일본어
+			var st := item.substr(5)
+			if st.begins_with("ja"):
+				I18n.lang = "ja"
+				hud.refresh_text()
+				st = st.substr(2)
+			hud.setup_ui.open(int(st))
 		elif item == "lobby":
 			go_title()
 			hud.title_ui.visible = false

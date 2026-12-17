@@ -29,10 +29,32 @@ static func _wav(samples: PackedFloat32Array, loop := false) -> AudioStreamWAV:
 		w.loop_end = samples.size()
 	return w
 
+## 배경 소리(바람·음악)는 "Amb" 버스로 보내 따로 크기를 조절한다
+var pan := 1.0   # 3D 소리 좌우 갈림(스피커면 조금 줄인다)
+
+func set_output(speakers: bool) -> void:
+	pan = 0.6 if speakers else 1.0
+	breath.panning_strength = pan
+	for p in _pool:
+		p.panning_strength = pan
+
+static func set_volumes(master_v: float, amb_v: float) -> void:
+	if AudioServer.get_bus_index("Amb") < 0:
+		AudioServer.add_bus()
+		var i := AudioServer.bus_count - 1
+		AudioServer.set_bus_name(i, "Amb")
+		AudioServer.set_bus_send(i, "Master")
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(master_v, 0.0001)))
+	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Amb"), linear_to_db(maxf(amb_v, 0.0001)))
+
 func _ready() -> void:
 	rng.seed = 5
+	if AudioServer.get_bus_index("Amb") < 0:
+		set_volumes(db_to_linear(AudioServer.get_bus_volume_db(0)), 1.0)
 	ambient = _player(_cached("ambient", _make_ambient), -10.0)
 	bgm = _player(_cached("bgm", _make_bgm), -16.0)
+	ambient.bus = "Amb"
+	bgm.bus = "Amb"
 	heart = _player(_cached("heart", _make_heart), -80.0)
 	gong = _player(_cached("gong", _make_gong), -6.0)
 	step_player = AudioStreamPlayer.new()
@@ -97,6 +119,7 @@ func play_at(name: String, pos: Vector3, gain := 1.0, global := false) -> void:
 			var p := AudioStreamPlayer3D.new()
 			p.unit_size = 6.0
 			p.max_distance = 60.0
+			p.panning_strength = pan
 			add_child(p)
 			_pool.append(p)
 	var stream: AudioStream = _click
