@@ -267,11 +267,11 @@ async function main() {
   // 능력과 사보타지
   check(G2.start.ability === 'lure', `창귀 능력 배정(${G2.start.ability})`);
   G2.send({ t: 'ability', kind: 'lure', x: G2.x + 10, y: G2.y + 10 });
-  const lu = await hs[0].wait(m => m.t === 'event' && m.kind === 'sound' && ['pickup', 'door', 'bell', 'whisper'].includes(m.name), 2000, 'lure');
-  check(!!lu, `홀림: 사람에게 가짜 소리(${lu.name})`);
+  const lu = await G2.wait(m => m.t === 'event' && m.kind === 'disguise', 2000, 'lure');
+  check(!!lu && !!lu.as, `둔갑: 동료(${lu.as}) 모습이 됨`);
   G2.send({ t: 'ability', kind: 'lure', x: G2.x, y: G2.y });
   const lf = await G2.wait(m => m.t === 'event' && m.kind === 'abilityFail', 2000, 'lure cd');
-  check(lf.why === 'cooldown', '홀림 쿨타임');
+  check(lf.why === 'cooldown', '둔갑 쿨타임');
   G2.send({ t: 'ability', kind: 'sabGeumjul' });
   const sj = await hs[0].wait(m => m.t === 'event' && m.kind === 'sabotage', 2000, 'sabGeumjul');
   await sleep(120);

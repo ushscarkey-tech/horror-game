@@ -188,6 +188,25 @@ const mk = (n) => {
   T += C.DISGUISE_S * 1000 + 100; m.tick(0.05);
   check(!g.disguise && evs.some(e => e.kind === 'unmask' && e.why === 'time'), '시간이 다 되면 풀림');
 }
+{ // 봇 창귀 낚아채기: 팔을 들고(소리) 0.45초 뒤 뻗는다. 달려서 멀어지면 헛손질하고 멈칫
+  const B = await import('../server/bots.js');
+  const { m, evs } = mk(2); T += 20000;
+  const h = m.humans()[0], g = m.ghosts()[0];
+  g.bot = { target: null, nextAbility: T + 1e9, searchUntil: 0, wander: null, searched: new Map() };
+  h.x = 60; h.y = 92; g.x = 60; g.y = 90.4; h.hidden = null;
+  B.updateBot(m, g, 0.05);
+  check(!h.jailed && g.bot.windAt && evs.some(e => e.kind === 'sound' && e.name === 'grab'), '봇: 1.6m에서 곧바로 잡지 않고 팔을 듦(소리)');
+  T += 500; h.x = 60; h.y = 92; g.x = 60; g.y = 91; B.updateBot(m, g, 0.05);
+  check(h.jailed, '봇: 그 자리에 있으면 잡힘');
+  const { m: m2 } = mk(2); T += 20000;
+  const h2 = m2.humans()[0], g2 = m2.ghosts()[0];
+  g2.bot = { target: null, nextAbility: T + 1e9, searchUntil: 0, wander: null, searched: new Map() };
+  h2.x = 60; h2.y = 92; g2.x = 60; g2.y = 90.4; h2.hidden = null;
+  B.updateBot(m2, g2, 0.05);
+  T += 500; h2.y = 95; g2.y = 91.2; B.updateBot(m2, g2, 0.05);
+  check(!h2.jailed && g2.stunUntil > T, '봇: 달려서 멀어지면 헛손질하고 멈칫');
+  check(C.SPEED_GHOST * C.BOT_SPEED_MUL > C.SPEED_WALK && C.SPEED_GHOST * C.BOT_SPEED_MUL < C.SPEED_RUN, '봇은 걷기보다 빠르고 달리기보다 느림');
+}
 { // 창귀 정하기: 방장이 고른 사람
   const io = { send() {}, broadcast() {}, connected() { return true; } };
   const pl = Array.from({ length: 5 }, (_, i) => ({ id: 'p' + i, name: 'p' + i }));

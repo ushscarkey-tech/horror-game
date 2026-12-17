@@ -91,7 +91,7 @@ export function updateBot(match, p, dt) {
   // 수색 중이면 멈춰 있는다(match.tick이 진행을 처리)
   if (p.action && p.action.kind === 'search') return;
   // 돌에 맞아 휘청이는 동안은 멈춘다
-  if (t < p.stunUntil) return;
+  if (t < p.stunUntil) { b.windAt = 0; return; }
 
   // ---- 무엇을 쫓을지: 보이는 사람 > 들린 소리 > 돌아다니기
   const targets = match.humans().filter(h => !h.jailed && h.hidden === null && !h.away);
@@ -149,16 +149,25 @@ export function updateBot(match, p, dt) {
   const dx = wp[0] - p.x, dy = wp[1] - p.y;
   const d = Math.hypot(dx, dy);
   if (d > 0.05) {
-    const step = Math.min(d, C.SPEED_GHOST * 0.97 * (t < p.slowUntil ? C.STONE_SLOW_MUL : 1) * dt);
+    const step = Math.min(d, C.SPEED_GHOST * C.BOT_SPEED_MUL * (t < p.slowUntil ? C.STONE_SLOW_MUL : 1) * dt);
     const [rx, ry] = M.resolveMove(p.x + (dx / d) * step, p.y + (dy / d) * step, C.PLAYER_RADIUS, match.col, true);
     p.x = rx; p.y = ry;
     p.yaw = Math.atan2(-dx, -dy); // three.js 기준: yaw 0이면 -Z(북)를 본다
     match.checkPhase(p);
   }
 
-  // 낚아채기: 쫓던 사람이 손 닿는 거리 안이면 팔을 뻗는다(봇은 사람보다 조금 짧게)
-  if (nearest && !nearest.jailed && dist(p.x, p.y, nearest.x, nearest.y) < C.BOT_GRAB_REACH && t >= p.grabReadyAt) {
-    match.grab(p, Math.atan2(-(nearest.x - p.x), -(nearest.y - p.y)));
+  // 낚아채기: 손 닿을 만큼 다가오면 팔을 들고(소리), 잠깐 뒤 뻗는다. 그 사이 달려서 멀어지면 헛손질하고 멈칫
+  if (b.windAt) {
+    if (t - b.windAt >= C.BOT_GRAB_WINDUP_S * 1000) {
+      b.windAt = 0;
+      const h = match.ps.get(b.windId);
+      const yaw = h ? Math.atan2(-(h.x - p.x), -(h.y - p.y)) : p.yaw;
+      const r = match.grab(p, yaw, C.BOT_GRAB_HIT);
+      if (r === false) p.stunUntil = t + C.BOT_GRAB_MISS_STOP_S * 1000;
+    }
+  } else if (nearest && !nearest.jailed && dist(p.x, p.y, nearest.x, nearest.y) < C.BOT_GRAB_REACH && t >= p.grabReadyAt) {
+    b.windAt = t; b.windId = nearest.id;
+    match.sound('grab', p.x, p.y, 0.8);
   }
 
   // 능력

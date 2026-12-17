@@ -652,7 +652,7 @@ export class Match {
     const yaw = Number.isFinite(+m.yaw) ? +m.yaw : p.yaw;
     this.grab(p, yaw);
   }
-  grab(p, yaw = p.yaw) {
+  grab(p, yaw = p.yaw, reach = C.GRAB_REACH + C.GRAB_LAG_SLACK) {
     const t = now();
     if (this.over || this.inIntro || p.role !== 'ghost' || this.ghostsAsleep) return null;
     if (t < p.stunUntil || t < p.grabReadyAt) return null;
@@ -662,7 +662,7 @@ export class Match {
     for (const h of this.humans()) {
       if (h.jailed || h.hidden !== null || h.away) continue;
       const dx = h.x - p.x, dy = h.y - p.y, d = Math.hypot(dx, dy);
-      if (d > C.GRAB_REACH + C.GRAB_LAG_SLACK) continue;
+      if (d > reach) continue;
       if (d > C.GRAB_NEAR_ANY && (dx * fx + dy * fy) / d < cosMax) continue;
       if (Math.abs((h.z || 0) - (p.z || 0)) > 1.6) continue;
       if (M.grabBlocked(p.x, p.y, h.x, h.y, this.col)) continue;
