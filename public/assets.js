@@ -837,20 +837,5 @@ export function makeClueBoard() {
   return grp;
 }
 
-// 장승: 앞면에 세로 글씨(天下大將軍, 地下女將軍)
-export function makeJangseung(text) {
-  const grp = new THREE.Group();
-  const c = document.createElement('canvas'); c.width = 128; c.height = 320;
-  const g = c.getContext('2d');
-  g.fillStyle = '#6e5440'; g.fillRect(0, 0, 128, 320);
-  g.fillStyle = '#8a2a20'; g.font = '700 40px "Hiragino Mincho ProN","Yu Mincho","Noto Serif CJK JP",serif'; g.textAlign = 'center';
-  [...text].forEach((ch, i) => g.fillText(ch, 64, 48 + i * 52));
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1); t.offset.set(0.25, 0);
-  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.32, 2.8, 16), lambert(0xffffff, { map: t }));
-  post.position.y = 1.4;
-  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.42, 0.45, 12), lambert(0x1e1915));
-  cap.position.y = 3.0;
-  grp.add(post, cap);
-  return grp;
-}
+// 장승: 깎은 얼굴과 관모, 몸통 글씨(天下大將軍, 地下女將軍). jangseung.js
+export { makeJangseung } from './jangseung.js';

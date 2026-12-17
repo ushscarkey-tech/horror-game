@@ -13,7 +13,7 @@ const SHOTS := [
 	{"from": [43, 80, 1.7], "to": [46, 77, 1.6], "lf": [50, 70, 2.0], "lt": [52, 72.4, 1.5], "phantom": [52, 72.4]},
 	{"orbit": [80, 78, 9.0, 3.2, 1.9, 0.9], "shrine": true},
 	{"fit": "each", "from": [78, 92, 3], "to": [70, 104, 24], "lf": [80, 78, 1], "lt": [80, 30, 0]},
-	{"fit": "each", "from": [58, 122, 3.0], "to": [58, 116, 2.4], "lf": [58, 100, 1.4], "lt": [58, 98, 1.4]},
+	{"jang": true, "from": [55.8, 115.2, 2.65], "to": [58, 116, 2.4], "lf": [54.1, 111.8, 2.45], "lt": [58, 97.8, 1.4]},   # 장승 얼굴에서 마을 쪽으로(장승 자리에 맞춤)
 ]
 
 const ROLE := {
@@ -178,6 +178,17 @@ func _go(i: int) -> void:
 ##  scale: 높이까지 배율만큼, each: 점마다 따로, 그 밖: 바라보는 곳(lf) 기준으로 통째로 옮김
 func _place(sh: Dictionary) -> Dictionary:
 	var sem: Dictionary = main.sem
+	if sh.get("jang", false) and sem.has("jangseung") and sem["jangseung"].size() >= 2:
+		var j0: Dictionary = sem["jangseung"][0]
+		var j1: Dictionary = sem["jangseung"][1]
+		var mx: float = (j0["x"] + j1["x"]) * 0.5
+		var my: float = (j0["y"] + j1["y"]) * 0.5
+		var o := sh.duplicate(true)
+		o["from"] = [j0["x"] + 1.8, j0["y"] + 3.4, 2.65]
+		o["lf"] = [j0["x"] + 0.1, j0["y"], 2.45]
+		o["to"] = [mx, my + 4.2, 2.4]
+		o["lt"] = [mx, my - 14.0, 1.4]
+		return o
 	var s := Geo.map_scale(sem)
 	if s == 1.0:
 		return sh

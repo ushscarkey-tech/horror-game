@@ -718,39 +718,7 @@ func _clue_board() -> void:
 
 func _jangseung() -> void:
 	for j in sem["jangseung"]:
-		var p := Vector3(j["x"], 0, j["y"])
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = j["radius"]
-		cyl.bottom_radius = j["radius"] * 1.1
-		cyl.height = j["height"]
-		cyl.radial_segments = 12
-		_mi(cyl, Mat.surface("jangseung", Color("#6b5a48"), Color("#2e251c"), 2.5, 1.8, 0.9, Vector3(1, 0.2, 1)), Transform3D(Basis(), p + Vector3(0, j["height"] * 0.5, 0)))
-		# 관모
-		var hat := CylinderMesh.new()
-		hat.top_radius = j["radius"] * 0.8
-		hat.bottom_radius = j["radius"] * 1.2
-		hat.height = 0.4
-		_mi(hat, Mat.simple("jang_hat", Color("#151515")), Transform3D(Basis(), p + Vector3(0, j["height"] + 0.2, 0)))
-		# 얼굴: 큰 눈과 이빨(남쪽, 마을 밖을 본다)
-		for xs in [-1, 1]:
-			var eye := SphereMesh.new()
-			eye.radius = 0.07
-			eye.height = 0.14
-			_mi(eye, Mat.simple("jang_eye", Color("#e8e0d0")), Transform3D(Basis(), p + Vector3(xs * 0.11, j["height"] - 0.45, j["radius"] - 0.02)))
-		_mi(Geo.box(Vector3(0.26, 0.06, 0.05)), Mat.simple("jang_eye", Color("#e8e0d0")), Transform3D(Basis(), p + Vector3(0, j["height"] - 0.78, j["radius"] - 0.01)))
-		var lbl := Label3D.new()
-		var txt := ""
-		for ch in String(j["text"]):
-			txt += ch + "\n"
-		lbl.text = txt.strip_edges()
-		lbl.font_size = 64
-		lbl.pixel_size = 0.0045
-		lbl.line_spacing = -16
-		lbl.modulate = Color(0.85, 0.15, 0.1)
-		lbl.outline_size = 0
-		lbl.shaded = true
-		lbl.position = p + Vector3(0, j["height"] * 0.42, j["radius"] + 0.01)
-		root.add_child(lbl)
+		root.add_child(Jangseung.build(j))
 
 func _caves() -> void:
 	for c in sem["caves"]:
