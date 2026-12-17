@@ -8,6 +8,7 @@ import { WebSocketServer } from 'ws';
 import { CONFIG as C } from './server/config.js';
 import { Match } from './server/rules.js';
 import { godotPayload, godotPayloadGz } from './server/godot.js';
+import { MAP_SIZES, getMap } from './server/map.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -315,6 +316,9 @@ setInterval(() => {
     ws.ping();
   }
 }, C.HEARTBEAT_MS);
+
+// 큰 맵은 만드는 데 0.5초쯤 걸리니 첫 판이 멈칫하지 않게 미리 만들어 둔다
+setTimeout(() => { for (const L of MAP_SIZES) getMap(L); }, 0);
 
 server.listen(PORT, () => {
   console.log(`그믐골 서버: http://localhost:${PORT}  (WebSocket /ws)`);

@@ -209,6 +209,10 @@ export function normMapSize(v) {
 // ================================================================ 크기별 맵 만들기
 
 const cache = new Map();
+// 큰 맵 빈 땅 채우는 방식: 'block' 골목 동네(기본, 2026-12 사용자 선택), 'scatter' 예전 외딴 집터, 'dense' 집터 촘촘히.
+// plaza: 가운데 광장에 헛간·돌담 등 가림을 둔다(모든 크기). 비교 그림을 그릴 때만 바꾼다.
+export const LAYOUT = { mode: 'block', plaza: true };
+export function setLayout(o) { Object.assign(LAYOUT, o); cache.clear(); }
 /** 이 크기(미터)의 맵. 같은 크기면 같은 객체를 돌려준다. */
 export function getMap(size) {
   const L = normMapSize(size);
@@ -294,7 +298,8 @@ function makeMap(L) {
   });
   m.streamXAt = makeStreamXAt(m.STREAM);
 
-  if (s > 1) fillVillage(m);
+  if (LAYOUT.plaza) addPlaza(m);
+  if (s > 1) (LAYOUT.mode === 'block' ? fillBlocks : fillVillage)(m);
 
   // 금줄: 당산나무 앞, 마을 어귀 장승 사이
   m.GEUMJUL = [
@@ -361,7 +366,7 @@ function fillVillage(m) {
   };
   const takeCircle = (cx, cy, r) => { for (const c of cands) { const v = Math.hypot(c[0] - cx, c[1] - cy) - r; if (v < c[2]) c[2] = v; } };
   const takeLine = (pts, hw) => { for (const c of cands) { const v = distToPolyline(c[0], c[1], pts) - hw; if (v < c[2]) c[2] = v; } };
-  const HAMLET_NEED = L < 200 ? 9 : 11, HAMLET_TAKE = 10;
+  const HAMLET_NEED = LAYOUT.mode === 'dense' ? 6.5 : L < 200 ? 9 : 11, HAMLET_TAKE = LAYOUT.mode === 'dense' ? 7 : 10;
   let n = 0;
   for (let at = best(HAMLET_NEED); at; at = best(HAMLET_NEED)) {
     const [hx, hy] = at, f = n % 2 ? -1 : 1; // 번갈아 좌우를 뒤집어 같은 모양이 반복되지 않게
@@ -401,6 +406,153 @@ function fillVillage(m) {
       m.GROVE_TREES.push([r1(gx + Math.cos(a) * d), r1(gy + Math.sin(a) * d)]);
     }
     takeCircle(gx, gy, 7);
+    g++;
+  }
+  m.GROVES = g;
+  m.EDGE_TREES = m.EDGE_TREES.concat(m.GROVE_TREES);
+}
+
+// ---------------------------------------------------------------- 광장 가림(모든 크기)
+// 가운데 광장(28×20m)이 너무 트여 있어 헛간 하나, 돌담 한 토막, 짚더미·장독을 둔다. 길과 당산나무 금줄 자리는 비워 둔다.
+function addPlaza(m) {
+  const Y = m.YARD, r1 = v => Math.round(v * 10) / 10;
+  const X = (x) => r1(Y.x0 + x), Yy = (y) => r1(Y.y0 + y);
+  m.BUILDINGS.push({ key: 'plaza_shed', ko: '헛간', ja: '納屋', x: X(18), y: Yy(14), w: 7, h: 5, maru: { x: X(21.5), y: Yy(19.7), w: 5.5 } });
+  m.WALLS.push({ kind: 'stone', yard: null, pts: [[X(4), Yy(16.5)], [X(11), Yy(16.5)]] });
+  m.HAYSTACKS.push([X(12.5), Yy(19)]);
+  m.JANGDOK.push([X(12), Yy(3.5)]);
+  m.BUSHES.push([X(21.5), Yy(8.5), 3, 2.0]);
+}
+
+// ---------------------------------------------------------------- 골목 동네(큰 맵)
+// 집 서너 채를 흙담으로 두른 동네(약 24×21m)를 빈 땅에 놓아, 동네 사이가 골목이 되게 한다.
+// 동네마다 문 두 곳(남·동 또는 남·서), 안에 장독·짚더미, 담 밖 모퉁이에 덤불.
+const BLOCK_TEMPLATES = [
+  { w: 24, h: 21, bld: [[2, 2, 12, 7, 10], [16, 2, 6, 8, 0], [2, 12.5, 8, 5, 6]], walls: [[[11, 21], [0, 21], [0, 0], [24, 0], [24, 11]], [[24, 15.5], [24, 21], [15.5, 21]]],
+    jar: [[19.5, 16]], hay: [[13, 16.5]], bush: [[-2.5, -2.5], [26.5, 23.5]] },
+  { w: 22, h: 22, bld: [[2, 2, 10, 6, 8], [13.5, 2, 6.5, 6, 0], [6, 12.5, 11, 6, 9]], walls: [[[0, 10], [0, 0], [22, 0], [22, 22], [9.5, 22]], [[5, 22], [0, 22], [0, 14.5]]],
+    jar: [[3, 17.5]], hay: [[19, 11]], bush: [[-2.5, 24.5], [24.5, -2.5]] },
+  { w: 26, h: 18, bld: [[2, 2, 9, 6, 7], [14, 2, 10, 6, 8], [2, 11, 6, 5, 0]], walls: [[[0, 18], [0, 0], [11.5, 0]], [[15.5, 0], [26, 0], [26, 18], [17, 18]]],
+    jar: [[22, 13]], hay: [[11, 14]], bush: [[-2.5, 20.5], [28.5, 9]] },
+  // 작은 동네(길 사이 좁은 땅용): 두 채, ㄱ자 담
+  { small: true, w: 17, h: 14, bld: [[1.5, 1.5, 9, 6, 7], [12, 1.5, 4, 7, 0]], walls: [[[0, 14], [0, 0], [17, 0], [17, 9]]],
+    jar: [[14, 11.5]], hay: [[4, 11.5]], bush: [[19.5, 15.5]] },
+  { small: true, w: 15, h: 13, bld: [[2, 2, 11, 6.5, 9]], walls: [[[0, 9], [0, 0], [6, 0]], [[9.5, 0], [15, 0], [15, 13], [11, 13]]],
+    jar: [[3, 11]], hay: [[13, 11]], bush: [[-2.5, 15]] },
+];
+function fillBlocks(m) {
+  const L = m.MAP_SIZE, r1 = v => Math.round(v * 10) / 10;
+  const rects = [], circles = [], lines = [];
+  for (const b of m.BUILDINGS) rects.push([b.x, b.y, b.x + b.w, b.y + b.h + (b.maru ? BUILDING.maruDepth : 0)]);
+  for (const w of m.WALLS) lines.push([w.pts, 0.5]);
+  { const f = bboxOf(m.FENCE); rects.push([f.x0, f.y0, f.x1, f.y1]); }
+  rects.push([m.YARD.x0, m.YARD.y0, m.YARD.x1, m.YARD.y1]);
+  for (const p of m.PATHS) lines.push([p, PATH_WIDTH / 2 + 1]);
+  circles.push([m.SHRINE.x, m.SHRINE.y, m.SHRINE.radius + 5], [m.WELL.x, m.WELL.y, 3], [m.CLUE.x, m.CLUE.y, 3], [m.DANGSAN.x, m.DANGSAN.y, 5]);
+  for (const c of m.CAVES) circles.push([c.x, c.y, c.rescue.r + 4]);
+  for (const [x, y] of m.LAMPS) circles.push([x, y, 1.5]);
+  for (const [x, y, , r] of m.BUSHES) circles.push([x, y, r + 1]);
+  for (const [x, y] of m.HAYSTACKS) circles.push([x, y, 2]);
+  for (const [x, y] of m.JANGDOK) circles.push([x, y, 2.5]);
+  for (const [x, y] of m.EDGE_TREES) circles.push([x, y, 1.5]);
+  for (const t of m.TOOLS) for (const [x, y] of t.spots) circles.push([x, y, 3]);
+  for (const [x, y] of m.JANGSEUNG) circles.push([x, y, 2]);
+  circles.push([m.ENTRANCE[0], L - 4, 16]);
+  for (const [x, y] of m.GHOST_STARTS) circles.push([x, y, 8]);
+  const forestEdge = m.FOREST_POLY.slice(2);
+  const clearance = (x, y) => {
+    if (pointInPoly(x, y, m.FOREST_POLY)) return -1;
+    let d = Math.min(x, y, L - x, L - y) - 5;
+    d = Math.min(d, m.streamXAt(y) - m.STREAM.width / 2 - x - 6);
+    d = Math.min(d, distToPolyline(x, y, forestEdge) - 4);
+    for (const [cx, cy, r] of circles) { const v = Math.hypot(x - cx, y - cy) - r; if (v < d) d = v; }
+    for (const [x0, y0, x1, y1] of rects) { const v = distToRect(x, y, x0, y0, x1, y1) - 2; if (v < d) d = v; }
+    for (const [pts, hw] of lines) { const v = distToPolyline(x, y, pts) - hw; if (v < d) d = v; }
+    return d;
+  };
+  const step = 2;
+  const cands = [];
+  for (let y = step; y < L; y += step) for (let x = step; x < L; x += step) cands.push([x, y, clearance(x, y)]);
+  // 네모(동네)가 들어갈 수 있는 자리: 네 모서리와 가운데가 모두 빈 곳
+  const cl = (x, y) => { let best = null, bd = 1e9; const i = Math.round(x / step) - 1, j = Math.round(y / step) - 1; const n = Math.floor((L - 1) / step); if (i < 0 || j < 0 || i >= n || j >= n) return -1; return cands[j * n + i][2]; };
+  const takeRect = (x0, y0, x1, y1, gap) => { for (const c of cands) { const v = distToRect(c[0], c[1], x0, y0, x1, y1) - gap; if (v < c[2]) c[2] = v; } };
+  const takeCircle = (cx, cy, r) => { for (const c of cands) { const v = Math.hypot(c[0] - cx, c[1] - cy) - r; if (v < c[2]) c[2] = v; } };
+  const takeLine = (pts, hw) => { for (const c of cands) { const v = distToPolyline(c[0], c[1], pts) - hw; if (v < c[2]) c[2] = v; } };
+  let n = 0;
+  const fits = (x0, y0, T) => {
+    // 동네 네모와 바깥 1.5m가 모두 비어야 한다
+    for (let yy = -1; yy <= T.h + 1; yy += 2) for (let xx = -1; xx <= T.w + 1; xx += 2) if (cl(x0 + xx, y0 + yy) < 1.5) return false;
+    return true;
+  };
+  // 마을 가운데에 가까운 빈 자리부터(동네가 한데 모이게)
+  const cx0 = L * 0.48, cy0 = L * 0.55;
+  const byCenter = cands.slice().sort((a, b) => Math.hypot(a[0] - cx0, a[1] - cy0) - Math.hypot(b[0] - cx0, b[1] - cy0));
+  for (;;) {
+    let pick = null, pd = 1e9;
+    for (const c of byCenter) {
+      if (pick) break;
+      if (c[2] < 5) continue;
+      // 큰 동네를 먼저 맞춰 보고, 안 들어가면 작은 동네
+      const big = BLOCK_TEMPLATES.filter(t => !t.small), small = BLOCK_TEMPLATES.filter(t => t.small);
+      const order = [...big.map((_, i) => big[(i + n) % big.length]), ...small.map((_, i) => small[(i + n) % small.length])];
+      for (let ti = 0; ti < order.length; ti++) {
+        const T = order[ti];
+        const x0 = c[0] - T.w / 2, y0 = c[1] - T.h / 2;
+        const d = Math.hypot(c[0] - cx0, c[1] - cy0);
+        if (d < pd && fits(x0, y0, T)) { pd = d; pick = [x0, y0, T]; break; }
+      }
+    }
+    if (!pick) break;
+    const [x0, y0, T] = pick, f = n % 2 === 1; // 홀수 번째는 좌우를 뒤집는다
+    const X = (x, w = 0) => r1(x0 + (f ? T.w - x - w : x)), Yy = (y) => r1(y0 + y);
+    T.bld.forEach(([bx, by, bw, bh, mw], k) => {
+      const b = { key: `blk${n}_${k}`, ko: '', ja: '', hamlet: true, x: X(bx, bw), y: Yy(by), w: bw, h: bh, maru: mw ? { x: r1(X(bx, bw) + bw / 2), y: r1(Yy(by) + bh + 0.7), w: mw } : null };
+      m.BUILDINGS.push(b);
+    });
+    for (const w of T.walls) m.WALLS.push({ kind: 'wall', yard: null, block: n, pts: w.map(([x, y]) => [X(x), Yy(y)]) });
+    for (const [x, y] of T.jar) m.JANGDOK.push([X(x), Yy(y)]);
+    for (const [x, y] of T.hay) m.HAYSTACKS.push([X(x), Yy(y)]);
+    for (const [x, y] of T.bush) m.BUSHES.push([X(x), Yy(y), 3, 2.2]);
+    if (n % 2 === 0) m.LAMPS.push([X(T.w / 2), Yy(T.h + 1.5)]);
+    takeRect(x0, y0, x0 + T.w, y0 + T.h, 5); // 동네 사이 골목 5m
+    // 남쪽 문에서 가까운 길까지 오솔길
+    const gx = X(T.w / 2), gy = Yy(T.h + 1);
+    let near = null, nd = 40;
+    for (const p of m.PATHS) for (let i = 0; i < p.length - 1; i++) {
+      const r = distToSeg(gx, gy, p[i][0], p[i][1], p[i + 1][0], p[i + 1][1]);
+      if (r.d < nd) { nd = r.d; near = [r1(r.cx), r1(r.cy)]; }
+    }
+    if (near && nd > 3) { m.PATHS.push([[gx, gy], near]); takeLine([[gx, gy], near], PATH_WIDTH / 2 + 0.5); }
+    n++;
+  }
+  m.HAMLETS = n;
+  // 남은 빈 땅 1: 외딴 초가·헛간(동네가 안 들어가는 좁은 땅)
+  const bestAt = (need) => { let b = null, bd = need; for (const c of cands) if (c[2] > bd) { bd = c[2]; b = c; } return b; };
+  let k1 = 0;
+  for (let at = bestAt(6.5); at; at = bestAt(6.5)) {
+    const [hx, hy] = at, shed = k1 % 3 === 2, f = k1 % 2 ? -1 : 1;
+    const w = shed ? 6 : 8, h = shed ? 5 : 5.5;
+    const b = { key: `hut${k1}`, ko: '', ja: '', hamlet: true, x: r1(hx - w / 2), y: r1(hy - h / 2 - 0.7), w, h, maru: shed ? null : { x: r1(hx), y: r1(hy + h / 2), w: 6 } };
+    m.BUILDINGS.push(b);
+    if (shed) m.HAYSTACKS.push([r1(hx + 5 * f), r1(hy + 2)]); else m.BUSHES.push([r1(hx - 6.5 * f), r1(hy + 1.5), 3, 2.2]);
+    takeRect(b.x, b.y, b.x + w, b.y + h + 1.4, 4.5);
+    k1++;
+  }
+  m.HAMLETS += k1;
+  // 남은 빈 땅 2: 덤불·짚더미·장독(숨을 곳)과 나무 무리로 시야를 끊는다
+  let g = 0;
+  for (let at = bestAt(4.5); at; at = bestAt(4.5)) {
+    const [gx, gy] = at;
+    if (g % 4 === 3) {
+      const cnt = 4;
+      for (let k = 0; k < cnt; k++) {
+        const a = g * 1.7 + k * (Math.PI * 2 / cnt), d = k === 0 ? 0 : 2.6;
+        m.GROVE_TREES.push([r1(gx + Math.cos(a) * d), r1(gy + Math.sin(a) * d)]);
+      }
+    } else if (g % 4 === 1) m.HAYSTACKS.push([r1(gx - 1.5), r1(gy)], [r1(gx + 1.5), r1(gy + 1.2)]);
+    else if (g % 4 === 2) { m.JANGDOK.push([r1(gx), r1(gy)]); m.BUSHES.push([r1(gx + 3), r1(gy + 2), 2, 1.6]); }
+    else m.BUSHES.push([r1(gx), r1(gy), 4, 2.6]);
+    takeCircle(gx, gy, 5.5);
     g++;
   }
   m.GROVES = g;
