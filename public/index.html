@@ -88,7 +88,15 @@
   #codeInput { text-transform: uppercase; letter-spacing: .4em; font-family: ui-monospace, Menlo, monospace; }
   .links { display: flex; gap: 10px; margin-top: 14px; }
   .links .btn { flex: 1; font-size: 14px; padding: 10px 12px; }
-  .links select { flex: 0 0 auto; font-size: 13px; padding: 6px 4px; }
+  /* 혼자 연습 맵 크기: 옆 버튼(점선 테두리)과 같은 모양. 브라우저 기본 흰 상자를 쓰지 않는다 */
+  .links select { flex: 1; min-width: 0; -webkit-appearance: none; appearance: none; background-color: transparent;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%239a8f80'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 8px center; background-size: 9px 6px;
+    border: 1px dashed #4a403a; border-radius: 2px; color: var(--paper-dim); font-family: var(--serif); font-size: 14px;
+    letter-spacing: .04em; padding: 10px 20px 10px 8px; text-align: center; text-align-last: center; cursor: pointer;
+    transition: border-color .3s, color .3s; }
+  .links select:hover, .links select:focus { border-color: #7a6a5a; color: var(--paper); outline: none; }
+  .links select option { background: #0e0b0a; color: var(--paper); }
 
   #langBtn { position: fixed; top: 14px; right: 14px; z-index: 70; background: rgba(5,5,7,.6); border: 1px solid #3a302c; border-radius: 999px; padding: 6px 14px; font-size: 13px; }
 
