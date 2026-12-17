@@ -47,6 +47,7 @@ var end_win := false
 var clock := 0.0
 var map_size := 0   # 지금 세워진 마을의 한 변(m): 120, 170, 240, 290
 var fog_vol: FogVolume
+var mm_t := 0.0
 
 func _ready() -> void:
 	if OS.get_environment("GMG_CHECK") == "1":
@@ -111,6 +112,7 @@ func _ready() -> void:
 	fps_lbl.visible = false
 	hud.add_child(fps_lbl)
 	hud.map_draw.draw.connect(_draw_map)
+	hud.minimap.draw.connect(_draw_minimap)
 	sfx = Sfx.new()
 	add_child(sfx)
 	ghost.add_child(sfx.breath)
@@ -457,6 +459,11 @@ func _process(dt: float) -> void:
 			hud.refresh_text()
 			hud.show_msg(I18n.t("auto_quality") % I18n.t("g%d" % quality), 3.0)
 	world.update_wisps(clock)
+	if (mode == "play" or mode == "net") and hud.game_ui.visible:
+		mm_t -= dt
+		if mm_t <= 0.0:
+			mm_t = 0.08
+			hud.minimap.queue_redraw()
 	_update_fog(dt)
 	if fps_lbl.visible:
 		fps_lbl.text = "%d FPS · %s" % [Engine.get_frames_per_second(), I18n.t("g%d" % quality)]
@@ -924,6 +931,66 @@ func _draw_map() -> void:
 	var fw := player.forward2()
 	var rt := Vector2(-fw.y, fw.x)
 	d.draw_colored_polygon(PackedVector2Array([pp2 + fw * 12, pp2 - fw * 6 + rt * 7, pp2 - fw * 6 - rt * 7]), Color("#ffd27a"))
+
+## 작은 지도(오른쪽 위): 내 주변 150m를 북쪽이 위로 보여 준다. 같은 편만 점으로(창귀에게 사람은 안 보임)
+func _draw_minimap() -> void:
+	var d := hud.minimap
+	var W := d.size.x
+	if fog_amt > 0.5 and not player.ghost_mode:
+		d.draw_rect(Rect2(Vector2.ZERO, d.size), Color("#8a9098"))
+		d.draw_string(ThemeDB.fallback_font, Vector2(0, W * 0.5 + 6), I18n.t("map_fog"), HORIZONTAL_ALIGNMENT_CENTER, W, 14, Color("#2a2d33"))
+		return
+	var V := minf(150.0, float(map_size))
+	var k := W / V
+	var c := player.pos2
+	var o := Vector2(clampf(c.x - V * 0.5, 0.0, map_size - V), clampf(c.y - V * 0.5, 0.0, map_size - V))
+	var P := func(x: float, y: float) -> Vector2: return (Vector2(x, y) - o) * k
+	var vis := func(x0: float, y0: float, x1: float, y1: float) -> bool:
+		return x1 >= o.x - 2 and x0 <= o.x + V + 2 and y1 >= o.y - 2 and y0 <= o.y + V + 2
+	d.draw_rect(Rect2(Vector2.ZERO, d.size), Color("#2a2620"))
+	var pp := PackedVector2Array()
+	for p in sem["ground"]["forest_north"]["polygon"]:
+		pp.append(P.call(p[0], p[1]))
+	d.draw_colored_polygon(pp, Color("#1d241a"))
+	var sp: Array = sem["stream"]["points"]
+	for i in sp.size() - 1:
+		d.draw_line(P.call(sp[i][0], sp[i][1]), P.call(sp[i + 1][0], sp[i + 1][1]), Color("#2c4560"), 5.2 * k)
+	for p in sem["paths"]:
+		var pts: Array = p["points"]
+		for i in pts.size() - 1:
+			if vis.call(minf(pts[i][0], pts[i + 1][0]), minf(pts[i][1], pts[i + 1][1]), maxf(pts[i][0], pts[i + 1][0]), maxf(pts[i][1], pts[i + 1][1])):
+				d.draw_line(P.call(pts[i][0], pts[i][1]), P.call(pts[i + 1][0], pts[i + 1][1]), Color("#6a5e4c"), 2.4 * k)
+	for b in sem["buildings"]:
+		var f: Dictionary = b["footprint"]
+		if vis.call(f["x0"], f["y0"], f["x1"], f["y1"]):
+			d.draw_rect(Rect2(P.call(f["x0"], f["y0"]), Vector2(f["w"], f["d"]) * k), Color("#8a7a62"))
+	for w in sem["walls"]:
+		var pts: Array = w["points"]
+		for i in pts.size() - 1:
+			if vis.call(minf(pts[i][0], pts[i + 1][0]), minf(pts[i][1], pts[i + 1][1]), maxf(pts[i][0], pts[i + 1][0]), maxf(pts[i][1], pts[i + 1][1])):
+				d.draw_line(P.call(pts[i][0], pts[i][1]), P.call(pts[i + 1][0], pts[i + 1][1]), Color("#b0a080"), 1.5)
+	for h in hide_spots:
+		if vis.call(h.x, h.z, h.x, h.z):
+			d.draw_circle(P.call(h.x, h.z), 1.8, Color("#5f9a5a"))
+	for cv in sem["caves"]:
+		if vis.call(cv["x"] - 8, cv["y"] - 8, cv["x"] + 8, cv["y"] + 8):
+			d.draw_circle(P.call(cv["x"], cv["y"]), maxf(3.0, cv["rock"] * k), Color("#55514c"))
+	var sh: Vector2 = P.call(sem["shrine"]["x"], sem["shrine"]["y"])
+	d.draw_arc(sh, maxf(5.0, 5.0 * k), 0, TAU, 24, Color("#e05040"), 2)
+	if sab_fx.gj_active:
+		for gp in C.GEUMJUL:
+			d.draw_circle(P.call(gp.x, gp.y), 4, Color("#ff6a4a"))
+	# 같은 편(같이 하기): 사람은 사람만, 창귀는 창귀만
+	if online.in_match:
+		var my_role := "ghost" if player.ghost_mode else "human"
+		for a in online.avatars.values():
+			if a.role == my_role and a.has_pos and not a.hidden_now and not a.away:
+				d.draw_circle(P.call(a.position.x, a.position.z), 3.2, Color("#777777") if a.jailed else (Color("#f0c27a") if my_role == "human" else Color("#9fb6e0")))
+	# 나: 바라보는 쪽 삼각형
+	var me: Vector2 = P.call(c.x, c.y)
+	var fw := player.forward2()
+	var rt := Vector2(-fw.y, fw.x)
+	d.draw_colored_polygon(PackedVector2Array([me + fw * 9, me - fw * 5 + rt * 5.5, me - fw * 5 - rt * 5.5]), Color("#ffd27a"))
 
 func _auto_shot(prefix: String) -> void:
 	# 개발용: --shotlist="x,y,yaw,pitch[,창귀x,창귀y];..." 위치마다 화면을 저장하고 끝낸다. title 이면 처음 화면

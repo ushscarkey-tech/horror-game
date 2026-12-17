@@ -34,6 +34,7 @@ var end_text: Label
 var pause_ui: Control
 var map_ui: Control
 var map_draw: Control
+var minimap: Control   # 오른쪽 위 작은 지도(내 주변). main.gd가 그린다
 var crosshair: Control
 var btns := {}
 var quality := 1
@@ -168,6 +169,25 @@ func _game_ui() -> void:
 		l.text = k[1]
 		tools_box.add_child(l)
 		tool_lbls[k[0]] = l
+	# 작은 지도: 도구 글자 밑, 오른쪽 위
+	var mm_frame := Panel.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.02, 0.03, 0.55)
+	sb.border_color = Color(PAPER, 0.35)
+	sb.set_border_width_all(1)
+	mm_frame.add_theme_stylebox_override("panel", sb)
+	mm_frame.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	mm_frame.position = Vector2(-292, 78)
+	mm_frame.size = Vector2(264, 264)
+	mm_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mm_frame.clip_contents = true
+	game_ui.add_child(mm_frame)
+	minimap = Control.new()
+	minimap.position = Vector2(2, 2)
+	minimap.size = Vector2(260, 260)
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.clip_contents = true
+	mm_frame.add_child(minimap)
 	crosshair = ColorRect.new()
 	(crosshair as ColorRect).color = Color(PAPER, 0.6)
 	crosshair.size = Vector2(4, 4)

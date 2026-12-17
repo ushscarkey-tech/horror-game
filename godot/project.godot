@@ -11,7 +11,7 @@ config/features=PackedStringArray("4.8", "Forward Plus")
 
 [geumeumgol]
 
-build=14
+build=15
 
 [display]
 
