@@ -230,10 +230,18 @@ func _title_ui() -> void:
 	title_ui = Control.new()
 	title_ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.add_child(title_ui)
+	# 화면 왼쪽 위아래로 꽉 찬 세로 줄에 가운데 정렬(버튼이 늘어도 아래 안내와 겹치지 않게)
 	var v := VBoxContainer.new()
-	v.set_anchors_preset(Control.PRESET_CENTER_LEFT)
-	v.position = Vector2(110, -260)
-	v.add_theme_constant_override("separation", 14)
+	v.anchor_left = 0.0
+	v.anchor_right = 0.0
+	v.anchor_top = 0.0
+	v.anchor_bottom = 1.0
+	v.offset_left = 110
+	v.offset_right = 110 + 460
+	v.offset_top = 24
+	v.offset_bottom = -24
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 10)
 	title_ui.add_child(v)
 	var seal := _lbl(28, BLOOD, true)
 	seal.text = "晦谷"
@@ -266,10 +274,20 @@ func _title_ui() -> void:
 	# 버전과 데이터 출처(서버에서 받았는지), 자동 업데이트 소식
 	var ver := _lbl(14, Color(PAPER, 0.45))
 	ver.name = "Version"
-	ver.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	ver.position = Vector2(-520, -40)
-	ver.custom_minimum_size = Vector2(500, 0)
+	# 오른쪽 아래 구석에 붙이고, 글이 길면 줄을 바꿔 위로 늘어난다(화면 밖으로 잘리지 않게)
+	ver.anchor_left = 1.0
+	ver.anchor_right = 1.0
+	ver.anchor_top = 1.0
+	ver.anchor_bottom = 1.0
+	ver.offset_left = -640
+	ver.offset_right = -24
+	ver.offset_top = -20
+	ver.offset_bottom = -20
+	ver.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	ver.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	ver.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ver.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ver.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
 	var src := {"server": "서버 데이터", "cache": "저장된 데이터", "builtin": "내장 데이터"}
 	if I18n.lang == "ja":
 		src = {"server": "サーバーデータ", "cache": "保存データ", "builtin": "内蔵データ"}
@@ -277,11 +295,14 @@ func _title_ui() -> void:
 	if RemoteData.update_note != "":
 		ver.text = RemoteData.update_note + "\n" + ver.text
 	title_ui.add_child(ver)
+	# 조작 안내는 버튼 줄 맨 아래에 둔다(예전에는 화면 아래에 따로 있어 끝내기 버튼과 겹쳤다)
 	var help := _lbl(16, Color(PAPER, 0.6))
 	help.name = "Help"
-	help.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	help.position = Vector2(110, -60)
-	title_ui.add_child(help)
+	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var gap := Control.new()
+	gap.custom_minimum_size = Vector2(0, 6)
+	v.add_child(gap)
+	v.add_child(help)
 
 func _end_ui() -> void:
 	end_ui = ColorRect.new()
