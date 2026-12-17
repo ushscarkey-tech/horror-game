@@ -26,15 +26,17 @@ static var GRAB_CD_S := 0.5
 static var GRAB_MISS_CD_S := 1.4
 static var BOT_GRAB_REACH := 1.9
 # ---- 혼자하기 봇 난이도(같이 하기 봇은 서버가 정한다)
-static var SOLO_SPEED_GHOST := 4.9       # 걷기 4.3 < 봇 4.9 < 달리기 6.3
-static var SOLO_BOT_SEE := 17.0
-static var SOLO_BOT_SEE_CROUCH := 7.0
+static var SOLO_SPEED_GHOST := 4.5       # 걷기 4.3 < 봇 4.5 < 달리기 6.3
+static var SOLO_BOT_SEE := 13.0
+static var SOLO_BOT_SEE_CROUCH := 6.0
 static var SOLO_BOT_HEAR_RUN := 20.0
 static var SOLO_GHOST_DELAY_S := 40.0
 static var SOLO_GRAB_START := 1.8        # 이 거리 안이면 팔을 들기 시작(소리·몸짓)
 static var SOLO_GRAB_WINDUP_S := 0.45    # 들고 나서 뻗기까지
 static var SOLO_GRAB_HIT := 1.5          # 뻗는 순간 이 안에 있어야 잡힌다
 static var SOLO_GRAB_MISS_STOP_S := 0.8  # 헛손질하면 잠깐 멈칫
+static var SOLO_LIVES := 3               # 목숨(잡혀도 처음 자리에서 다시, 마지막에 잡히면 짐)
+static var SOLO_REST_S := 12.0           # 다시 시작한 뒤 창귀가 집에서 쉬는 시간
 # ---- 둔갑(Q 능력, 예전 홀림): 사람들 눈에 등불 든 동료로 보인다
 static var DISGUISE_S := 15.0
 static var PICKUP_RADIUS := 2.0

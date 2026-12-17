@@ -173,9 +173,9 @@ export const CONFIG = {
   BOT_GRAB_WINDUP_S: 0.45,     // 팔을 들고 나서 뻗기까지(그 사이 달리면 피할 수 있다)
   BOT_GRAB_HIT: 1.5,           // 뻗는 순간 이 안에 있어야 잡힌다
   BOT_GRAB_MISS_STOP_S: 0.8,   // 헛손질하면 잠깐 멈칫
-  BOT_SPEED_MUL: 0.9,          // 봇 창귀 빠르기(창귀 빠르기에 곱함, 걷기보다 빠르고 달리기보다 느림)
-  BOT_SEE: 18,                 // 봇 창귀가 사람을 알아보는 거리
-  BOT_SEE_CROUCH: 7,           // 웅크린 사람
+  BOT_SPEED_MUL: 0.83,         // 봇 창귀 빠르기(창귀 빠르기에 곱함, 걷기보다 빠르고 달리기보다 느림)
+  BOT_SEE: 13,                 // 봇 창귀가 사람을 알아보는 거리
+  BOT_SEE_CROUCH: 6,           // 웅크린 사람
   BOT_HEAR_RUN: 22,            // 달리는 발소리를 듣는 거리
   BOT_HEAR_STONE: 40,          // 돌 떨어지는 소리를 듣는 거리
   BOT_SEARCH_CHANCE: 0.3,

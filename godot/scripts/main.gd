@@ -41,6 +41,8 @@ var ritual := 0.0
 var hide_spots: Array = []   # Vector3
 var hide_spot_now: Variant = null
 var caught_t := 0.0
+var lives := 0              # 혼자하기: 남은 목숨(잡혀도 처음 자리에서 다시 시작)
+var ghost_rest_until := 0.0 # 다시 시작한 뒤 창귀가 쉬는 동안
 var end_win := false
 var clock := 0.0
 var map_size := 0   # 지금 세워진 마을의 한 변(m): 120, 170, 240, 290
@@ -51,6 +53,9 @@ func _ready() -> void:
 		add_child(load("res://tests/remote_check.gd").new())
 	_add_keys()
 	_load_settings()
+	var lu: Node = preload("res://scripts/late_update.gd").new()
+	lu.set("main", self)
+	add_child(lu)
 	_load_map(practice_map_size())   # 서버에서 받은 맵(없으면 내장 data/map_*.json)
 	_make_env()
 	world = WorldBuilder.new(self, data, quality)
@@ -306,14 +311,16 @@ func _begin_solo() -> void:
 	mode = "play"
 	hud.game_ui.visible = true
 	hud.fade.color.a = 1.0
-	# 큰 맵은 물건이 멀리 흩어지니 시간을 늘린다(120m 5분, 170m 7분, 240m 이상 10분)
-	time_left = C.ROUND_SECONDS_SOLO * {120: 1.0, 170: 1.4}.get(map_size, 2.0)
+	# 큰 맵은 물건이 멀리 흩어지니 시간을 늘린다(120m 5분, 170m 9분, 240m 이상 10분)
+	time_left = C.ROUND_SECONDS_SOLO * {120: 1.0, 170: 1.8}.get(map_size, 2.0)
 	elapsed = 0.0
 	carrying = -1
 	placed = 0
 	ritual = 0.0
 	hold_t = 0.0
 	caught_t = 0.0
+	lives = int(C.SOLO_LIVES)
+	ghost_rest_until = 0.0
 	player.setup(col, human_start())
 	player.frozen = false
 	player.cam.current = true
@@ -489,7 +496,7 @@ func _play(dt: float) -> void:
 	var wake_in := C.SOLO_GHOST_DELAY_S - elapsed
 	if wake_in > 0:
 		hud.countdown_lbl.text = I18n.t("ghost_wakes", int(ceil(wake_in)))
-	elif ghost.state == "sleep":
+	elif ghost.state == "sleep" and elapsed >= ghost_rest_until:
 		ghost.wake()
 		hud.countdown_lbl.text = ""
 		hud.show_msg(I18n.t("ghost_awake"), 3.0)
@@ -521,6 +528,8 @@ func _play(dt: float) -> void:
 	# 시계
 	var tl := maxf(time_left, 0.0)
 	hud.time_lbl.text = I18n.t("time_left", [int(tl) / 60, int(tl) % 60])
+	if lives > 0:
+		hud.time_lbl.text += "   " + I18n.t("lives") % ("♥".repeat(lives))
 	hud.stamina.value = player.stamina
 	hud.stamina.modulate.a = 0.0 if player.stamina >= 0.999 else 1.0
 	# 새벽이 밝아온다
@@ -698,6 +707,12 @@ func _caught(dt: float) -> void:
 	player.cam.fov = lerpf(player.cam.fov, 45.0, 0.01)
 	player._apply()
 	hud.set_danger(1.0)
+	if lives > 1:
+		# 목숨이 남았으면 짧게 어두워졌다가 처음 자리에서 다시 시작
+		hud.fade.color.a = clampf((caught_t - 1.2) / 1.0, 0.0, 1.0)
+		if caught_t > 2.4:
+			_respawn()
+		return
 	hud.fade.color.a = clampf((caught_t - 3.5) / 2.5, 0.0, 1.0)
 	if caught_t > 3.5 and hud.msg_lbl.text != I18n.t("caught"):
 		hud.show_msg(I18n.t("caught"), 3.0)
@@ -705,8 +720,38 @@ func _caught(dt: float) -> void:
 		player.cam.fov = 72
 		_end(false, I18n.t("lose_caught"))
 
+## 혼자하기: 잡혔지만 목숨이 남았다. 들고 있던 도구는 제자리로, 사람은 처음 자리로, 창귀는 집으로 돌아가 잠깐 쉰다
+func _respawn() -> void:
+	lives -= 1
+	mode = "play"
+	if carrying >= 0:
+		var t: Dictionary = tools[carrying]
+		t["state"] = 0
+		t["node"].global_transform = Transform3D(Basis(), t["pos"])
+		hud.set_tool_state(t["key"], 0)
+		carrying = -1
+	hold_t = 0.0
+	ritual = 0.0
+	player.setup(col, human_start())
+	player.frozen = false
+	player.cam.fov = 72
+	player.pitch = 0.0
+	ghost.unmask("time")
+	ghost.pos2 = ghost_home()
+	ghost.path = PackedVector2Array()
+	ghost.windup_t = -1.0
+	ghost.state = "sleep"
+	ghost.position = Vector3(ghost.pos2.x, 0, ghost.pos2.y)
+	ghost_rest_until = elapsed + C.SOLO_REST_S
+	hud.set_danger(0.0)
+	sfx.set_danger(0.0)
+	sfx.breath.stop()
+	hud.fade.color.a = 0.0
+	hud.show_msg(I18n.t("respawn") % [lives, int(C.SOLO_REST_S)], 5.0)
+
 func _end(win: bool, text: String) -> void:
 	mode = "end"
+	end_win = win
 	player.frozen = true
 	ghost.state = "sleep"
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
