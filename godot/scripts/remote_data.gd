@@ -12,6 +12,7 @@ static var source := "builtin"   # server, cache, builtin
 static var rules_changed := 0
 static var update_note := ""     # 타이틀에 보여 줄 말(새 버전 적용 등)
 static var active_build := 0     # 지금 돌아가는 게임 데이터 빌드(0이면 내장)
+static var server_ver := ""      # 켤 때 받은 서버 버전(방에 들어갈 때 보내 서버가 바뀌었는지 확인)
 
 ## 받은 응답(또는 캐시)을 적용한다.
 static func apply(resp: Dictionary, from: String) -> void:
@@ -22,6 +23,7 @@ static func apply(resp: Dictionary, from: String) -> void:
 	if typeof(resp.get("godot")) == TYPE_DICTIONARY:
 		n += C.apply_rules(resp["godot"])
 	rules_changed = n
+	server_ver = str(resp.get("ver", ""))
 	var m = resp.get("map")
 	if typeof(m) == TYPE_DICTIONARY and _map_ok(m):
 		map_data = m
@@ -82,3 +84,11 @@ static func load_cache() -> Dictionary:
 		return {}
 	var d = JSON.parse_string(FileAccess.get_file_as_string(CACHE_DIR + "data.json"))
 	return d if typeof(d) == TYPE_DICTIONARY else {}
+
+## 방 만들기·들어가기에 붙여 보낼 버전 정보(서버가 낡은 PC판이면 알려 준다)
+static func join_info() -> Dictionary:
+	var b: int = active_build if active_build > 0 else int(ProjectSettings.get_setting("geumeumgol/build", 0))
+	var d := {"gb": b}
+	if server_ver != "":
+		d["sv"] = server_ver
+	return d

@@ -19,6 +19,9 @@ const NO_BACKDROP = params.get('nobg') === '1';
 const URL_SEED = params.has('seed') ? parseInt(params.get('seed'), 10) : null;
 
 const net = new Net();
+// 이 페이지를 열 때의 서버 버전. 방에 들어갈 때 보내서, 그사이 서버가 바뀌었으면 새로고침하라는 알림을 받는다
+let pageVer = null;
+fetch('/api/version', { cache: 'no-store' }).then(r => r.json()).then(v => { pageVer = v.ver; }).catch(() => {});
 const audio = new AudioEngine();
 let room = null;
 let myId = null;
@@ -171,14 +174,14 @@ $('createBtn').onclick = () => {
   audio.init();
   const name = getName(); if (!name) return;
   practice = false;
-  net.send({ t: 'create', name });
+  net.send({ t: 'create', name, ver: pageVer || undefined });
 };
 // 혼자 연습하기: 방을 만들고 창귀 봇과 5분짜리 판을 바로 시작한다
 $('practiceBtn').onclick = () => {
   audio.init();
   const name = getName(); if (!name) return;
   practice = true; practicePending = true;
-  net.send({ t: 'create', name });
+  net.send({ t: 'create', name, ver: pageVer || undefined });
 };
 const doJoin = () => {
   audio.init();
@@ -186,7 +189,7 @@ const doJoin = () => {
   const code = $('codeInput').value.trim().toUpperCase();
   if (code.length !== C.ROOM_CODE_LEN) { setStatus(t('err_no_room')); return; }
   const s = net.session;
-  net.send({ t: 'join', code, name, token: s && s.code === code ? s.token : undefined });
+  net.send({ t: 'join', code, name, token: s && s.code === code ? s.token : undefined, ver: pageVer || undefined });
 };
 $('joinBtn').onclick = doJoin;
 $('codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
@@ -201,6 +204,13 @@ net.on('error', (m) => {
     if (game) { game.dispose(); game = null; }
     hideGameOverlays();
     showScreen('connect');
+  }
+  if (m.code === 'old_web') {
+    // 새 버전이 배포됨: 눌러서 새로고침
+    setStatus(t('err_old_web'));
+    const st = $('connectStatus');
+    if (st) { st.style.cursor = 'pointer'; st.onclick = () => location.reload(); }
+    return;
   }
   setStatus(t('err_' + m.code, { n: m.max || C.MAX_PLAYERS }));
 });

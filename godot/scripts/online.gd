@@ -82,14 +82,14 @@ func setup(m: Node3D, lobby: LobbyUI) -> void:
 	ui.create_pressed.connect(func(url, nm):
 		if not _check_name(nm): return
 		_ensure(url)
-		net.send({"t": "create", "name": nm}))
+		net.send({"t": "create", "name": nm}.merged(RemoteData.join_info())))
 	ui.join_pressed.connect(func(url, nm, code):
 		if not _check_name(nm): return
 		if code.length() != 4:
 			ui.set_status(I18n.t("err_no_room"))
 			return
 		_ensure(url)
-		net.send({"t": "join", "name": nm, "code": code}))
+		net.send({"t": "join", "name": nm, "code": code}.merged(RemoteData.join_info())))
 	ui.back_pressed.connect(func():
 		leave()
 		main.go_title())

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { CONFIG as C } from './server/config.js';
 import { Match } from './server/rules.js';
-import { godotPayload, godotPayloadGz } from './server/godot.js';
+import { godotPayload, godotPayloadGz, SERVER_VER, godotLatestBuild } from './server/godot.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
@@ -23,6 +23,8 @@ app.get('/shared/:f', (req, res) => {
   if (!f) return res.status(404).end();
   res.type('application/javascript').sendFile(path.join(__dirname, f));
 });
+// 버전 확인: 웹 페이지는 열 때 이 값을 받아 두고, 방에 들어갈 때 보낸다. 그사이 서버가 새 버전으로 바뀌었으면 새로고침하라고 알린다
+app.get('/api/version', (req, res) => res.set('Cache-Control', 'no-store').json({ ver: SERVER_VER, godot: godotLatestBuild() }));
 // Godot 설치판: 시작할 때 규칙 값, 맵, 최신 버전 정보를 받아 간다(server/godot.js)
 app.get('/api/godot', (req, res) => {
   res.set('Cache-Control', 'no-cache').type('application/json');
@@ -181,6 +183,10 @@ function handle(ws, m) {
 
   if (m.t === 'create' || m.t === 'join') {
     if (ws.ctx) return;
+    // 서버보다 낡은 화면이면 들어가지 못하게 하고 알린다(맵·규칙이 달라 판이 어긋나므로).
+    // ver: 웹 페이지가 열 때 받은 서버 버전, sv: Godot가 켤 때 받은 서버 버전, gb: Godot 게임 데이터 빌드. 안 보내는 예전 화면은 그냥 들인다
+    if (m.ver && m.ver !== SERVER_VER) return sendWs(ws, { t: 'error', code: 'old_web' });
+    if ((m.sv && m.sv !== SERVER_VER) || (Number(m.gb) > 0 && Number(m.gb) < godotLatestBuild())) return sendWs(ws, { t: 'error', code: 'old_godot', build: godotLatestBuild() });
     const name = cleanName(m.name);
     if (!name) return sendWs(ws, { t: 'error', code: 'bad_name' });
     let room;

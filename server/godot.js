@@ -8,11 +8,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { CONFIG } from './config.js';
 import * as M from './map.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// 서버 버전: 판 규칙·맵·웹 화면 파일 내용으로 만든 짧은 값. 배포하면 바뀐다.
+export const SERVER_VER = (() => {
+  const h = crypto.createHash('sha1');
+  for (const dir of ['server', 'public']) {
+    for (const f of fs.readdirSync(path.join(ROOT, dir)).sort()) if (/\.(js|html)$/.test(f)) h.update(f).update(fs.readFileSync(path.join(ROOT, dir, f)));
+  }
+  h.update(fs.readFileSync(path.join(ROOT, 'server.js')));
+  return h.digest('hex').slice(0, 10);
+})();
+/** 지금 배포된 Godot 게임 데이터 빌드(public/godot/manifest.json) */
+export function godotLatestBuild() {
+  try { return Number(JSON.parse(fs.readFileSync(path.join(ROOT, 'public/godot/manifest.json'), 'utf8')).build) || 0; } catch { return 0; }
+}
 
 /** Godot판에만 있는 규칙 값. 바꾸면 다음 실행부터 Godot에 적용된다. */
 export const GODOT_RULES = {
@@ -66,6 +81,7 @@ export function godotPayload() {
   }
   const body = {
     v: 1,
+    ver: SERVER_VER,
     rules: godotRules(),
     godot: GODOT_RULES,
     map,
