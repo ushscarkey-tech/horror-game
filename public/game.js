@@ -94,6 +94,7 @@ export class Game {
     for (const p of s.players) this.roster.set(p.id, p);
     this.snap = null;
     this.tools = s.tools.map(tl => ({ s: 0, x: tl.x, y: tl.y, by: null }));
+    this.pileEmpty = new Map(); // 빈 돌무더기 번호 → 다시 쌓이기까지 남은 초
   }
 
   // 같은 화면을 다시 쓰는 재접속(start를 또 받음)
@@ -124,6 +125,7 @@ export class Game {
     this.hemi = W.hemi;
     this.lamps = W.lamps;
     this.toolObjs = W.toolObjs;
+    this.pileObjs = W.pileObjs || [];
     this.wispObjs = W.wispObjs;
     this.geumjulObjs = W.geumjulObjs;
     this.ritualRing = W.ritualRing;
@@ -389,6 +391,10 @@ export class Game {
     const f = this.flying.find(q => q.sid === m.sid);
     if (f) { f.done = true; f.rest = performance.now() + 400; f.mesh.visible = false; }
     this.puff(m.x, m.h, m.y, 0xe8e0cc, 18, 2.2);
+    if (m.immune) {
+      if (m.by === this.me.id) ui.toast(t('stoneHitImmune'), { dur: 2.5 });
+      return;
+    }
     const r = this.remotes.get(m.gid);
     if (r) r.hitAt = performance.now();
     if (m.gid === this.me.id) {
@@ -460,7 +466,7 @@ export class Game {
 
   pressE() {
     const f = this.focus;
-    if (!f) return;
+    if (!f || f.kind === 'pileEmpty') return;
     if (f.kind === 'hide' || f.kind === 'clue') {
       this.net.send({ t: 'interact', kind: f.kind, id: f.id, phase: 'start' });
       return;
@@ -574,6 +580,12 @@ export class Game {
     this.revealPts = me.reveal || null;
     // 이전 상태와 비교해 등불, 약초
     s.lamps.forEach((v, i) => { if (!!v !== this.lamps[i].on) this.world.setLamp(i, !!v); });
+    // 돌무더기: 빈 것은 쌓인 돌을 숨긴다(옛 서버는 pe가 없다)
+    if (s.pe && this.world.setPile) {
+      const pe = new Map(s.pe);
+      for (let i = 0; i < this.pileObjs.length; i++) if (pe.has(i) !== this.pileEmpty.has(i)) this.world.setPile(i, !pe.has(i));
+      this.pileEmpty = pe;
+    }
     // 이야기 시간
     const wasIntro = this.introActive;
     this.introLeft = s.intro || 0;
@@ -726,6 +738,14 @@ export class Game {
       case 'stoneOk':
         this.me.stones = m.left;
         ui.toast(t('stoneOk', { n: m.left }), { dur: 2 });
+        break;
+      case 'stonesGot':
+        this.me.stones = m.left;
+        ui.toast(t('stonesGot', { n: m.left }), { dur: 2 });
+        break;
+      case 'pileTaken':
+        if (this.world.setPile) this.world.setPile(m.pile | 0, false);
+        this.pileEmpty.set(m.pile | 0, m.dur || C.STONE_PILE_REGROW_S);
         break;
       case 'stoneFail':
         ui.toast(t(m.why === 'none' ? 'stoneNone' : 'cooldown'), { dur: 1.5 });
@@ -1122,6 +1142,14 @@ export class Game {
       s.tools.forEach((tl, i) => { if (tl.s === 0) { const dd = d(tl.x, tl.y); if (dd <= best) { best = dd; f = { kind: 'pickup', id: i }; } } });
       (s.sab.wisp || []).forEach(([x, y, , i]) => { const dd = d(x, y); if (dd <= best) { best = dd; f = { kind: 'pickup', id: 100 + i }; } });
     }
+    // 돌무더기: 돌이 다 차 있지 않을 때만
+    if (!f && s.pe && (me.stones ?? 0) < C.STONE_USES && M.STONE_PILES) {
+      let best = C.STONE_PILE_RADIUS;
+      for (const q of M.STONE_PILES) {
+        const dd = d(q.x, q.y);
+        if (dd <= best) { best = dd; f = this.pileEmpty.has(q.id) ? { kind: 'pileEmpty', id: q.id } : { kind: 'stones', id: q.id }; }
+      }
+    }
     if (!f && d(M.CLUE.x, M.CLUE.y) <= C.CLUE_RADIUS) f = { kind: 'clue', id: 0 };
     if (!f) {
       let best = C.HIDE_RADIUS;
@@ -1481,6 +1509,7 @@ export class Game {
     if (me.hidden !== null) { ui.setPrompt(t('act_unhide')); return; }
     const f = this.focus;
     if (!f) { ui.setPrompt(null); return; }
+    if (f.kind === 'pileEmpty') { ui.setPrompt(t('pileEmpty', { s: Math.ceil(this.pileEmpty.get(f.id) || 0) })); return; }
     const instant = f.kind === 'hide' || f.kind === 'clue';
     const toolKey = f.id >= 100 ? M.TOOLS[((f.id - 100) * 2 + 1) % M.TOOLS.length].key : f.kind === 'pickup' ? M.TOOLS[f.id].key : '';
     const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + toolKey) }) : t('act_' + f.kind);

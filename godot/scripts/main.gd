@@ -20,6 +20,7 @@ var orbit_cam: Camera3D
 var sab_fx: SabFx
 var fog_fx: FogFx
 var solo: SoloRules
+var piles: StonePiles
 var intro: Intro
 var fog_target := 0.0   # 그믐 안개(0~1)
 var fog_amt := 0.0
@@ -75,6 +76,8 @@ func _ready() -> void:
 	fog_fx = FogFx.new()
 	add_child(fog_fx)
 	fog_fx.setup(self, col)
+	piles = StonePiles.new()
+	add_child(piles)
 	solo = SoloRules.new()
 	add_child(solo)
 	solo.setup(self)
@@ -627,6 +630,15 @@ func _hold_target() -> String:
 	var gj := solo.near_geumjul(player.pos2)
 	if gj >= 0:
 		return "geumjul:%d" % gj
+	# 돌무더기: 돌이 다 차 있지 않고 무더기에 돌이 있을 때
+	var pi := piles.nearest(player.pos2)
+	if pi >= 0 and solo.stones < C.STONE_USES and piles.left[pi] <= 0.0:
+		var tool_near := false
+		for t in tools:
+			if t["state"] == 0 and player.pos2.distance_to(Vector2(t["pos"].x, t["pos"].z)) < C.PICKUP_RADIUS:
+				tool_near = true
+		if not tool_near or carrying >= 0:
+			return "stones:%d" % pi
 	if carrying < 0:
 		var bd := C.PICKUP_RADIUS
 		var best := ""
@@ -653,18 +665,24 @@ func _interact(dt: float) -> void:
 		prompt = I18n.t("pickup", I18n.tool_name(sab_fx.wisp_key(int(tgt.split(":")[1]))))
 	elif tgt.begins_with("geumjul"):
 		prompt = I18n.t("do_geumjul")
+	elif tgt.begins_with("stones"):
+		prompt = I18n.t("do_stones")
 	elif tgt == "place":
 		prompt = I18n.t("place", I18n.tool_name(tools[carrying]["key"]))
 	elif tgt == "ritual":
 		prompt = I18n.t("ritual")
 	elif _near_hide() != null:
 		prompt = I18n.t("hide")
+	elif _empty_pile_left() > 0.0:
+		prompt = I18n.t("pile_empty") % int(ceil(_empty_pile_left()))
 	elif carrying >= 0:
 		prompt = I18n.t("carrying", I18n.tool_name(tools[carrying]["key"]))
 	hud.prompt_lbl.text = prompt
 	var need := 0.0
 	if tgt.begins_with("pickup") or tgt.begins_with("wisp"):
 		need = C.PICKUP_HOLD_S
+	elif tgt.begins_with("stones"):
+		need = C.STONE_PILE_HOLD_S
 	elif tgt == "place":
 		need = C.PLACE_HOLD_S
 	elif tgt == "ritual":
@@ -699,7 +717,21 @@ func _interact(dt: float) -> void:
 		hold_t = 0.0
 		hud.progress.visible = false
 
+## 곁의 빈 돌무더기가 다시 쌓이기까지 남은 초(돌이 다 차 있거나 곁에 없으면 0)
+func _empty_pile_left() -> float:
+	if solo.stones >= C.STONE_USES:
+		return 0.0
+	var pi := piles.nearest(player.pos2)
+	return piles.left[pi] if pi >= 0 else 0.0
+
 func _complete(tgt: String) -> void:
+	if tgt.begins_with("stones"):
+		var pi := int(tgt.split(":")[1])
+		solo.stones = C.STONE_USES
+		piles.set_left(pi, C.STONE_PILE_REGROW_S)
+		sfx.play_at("stoneLand", Vector3(piles.pos[pi].x, 0.3, piles.pos[pi].y), 0.5)
+		hud.show_msg(I18n.t("ev_stones_got") % solo.stones, 2.0)
+		return
 	if tgt.begins_with("wisp"):
 		solo.burst_wisp(int(tgt.split(":")[1]))
 		return
@@ -954,6 +986,9 @@ func _draw_map() -> void:
 	var dot := clampf(3.0 * 120.0 / map_size * 1.4, 1.6, 3.0)
 	for h in hide_spots:
 		d.draw_circle(Vector2(h.x, h.z) * s, dot, Color("#5f9a5a"))
+	if not player.ghost_mode:
+		for i in piles.pos.size():
+			d.draw_circle(piles.pos[i] * s, dot + 0.6, Color("#c9c3b5") if piles.left[i] <= 0.0 else Color("#6e6c64"))
 	var sh := Vector2(sem["shrine"]["x"], sem["shrine"]["y"]) * s
 	d.draw_arc(sh, 5 * s, 0, TAU, 32, Color("#c43a2c"), 2)
 	d.draw_string(ThemeDB.fallback_font, sh + Vector2(-20, -5.5 * s), "虎食塚 %d/5" % placed, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#e86040"))
@@ -1008,6 +1043,12 @@ func _draw_minimap() -> void:
 	for h in hide_spots:
 		if vis.call(h.x, h.z, h.x, h.z):
 			d.draw_circle(P.call(h.x, h.z), 1.8, Color("#5f9a5a"))
+	# 돌무더기(사람만): 빈 것은 흐리게
+	if not player.ghost_mode:
+		for i in piles.pos.size():
+			var q: Vector2 = piles.pos[i]
+			if vis.call(q.x, q.y, q.x, q.y):
+				d.draw_circle(P.call(q.x, q.y), 2.6, Color("#c9c3b5") if piles.left[i] <= 0.0 else Color("#6e6c64"))
 	for cv in sem["caves"]:
 		if vis.call(cv["x"] - 8, cv["y"] - 8, cv["x"] + 8, cv["y"] + 8):
 			d.draw_circle(P.call(cv["x"], cv["y"]), maxf(3.0, cv["rock"] * k), Color("#55514c"))

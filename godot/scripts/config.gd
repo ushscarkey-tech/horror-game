@@ -62,6 +62,10 @@ static var SIGNAL_SHOW_S := 3.0
 
 # ---- 돌 던지기(T 누르고 조준, 떼면 던짐)
 static var STONE_USES := 3
+static var STONE_PILE_RADIUS := 1.8
+static var STONE_PILE_HOLD_S := 1.2
+static var STONE_PILE_REGROW_S := 45.0
+static var STONE_IMMUNE_WHILE_SLOW := true
 static var STONE_COOLDOWN_S := 10.0
 static var STONE_STUN_S := 0.9
 static var STONE_SLOW_S := 4.0

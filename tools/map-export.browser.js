@@ -158,6 +158,7 @@ async function exportMap(seed, size = 120) {
       forest_north: { polygon: M.FOREST_POLY, material: '숲 바닥(#2f3a26 계열)', note: '북쪽 숲. 창귀 출발점과 호랑이 굴이 있다' },
       east_of_stream: { note: '개울 동쪽 2.6m부터는 갈 수 없는 숲 바닥', offset_from_stream_center: 2.6 },
     },
+    stone_piles: (M.STONE_PILES || []).map(q => ({ id: q.id, x: q.x, y: q.y })),
     yard: { ...M.YARD, w: M.YARD.x1 - M.YARD.x0, d: M.YARD.y1 - M.YARD.y0, note: '중앙 마당(다진 흙)' },
     paths: M.PATHS.map((p, i) => ({ id: 'P' + i, width: M.PATH_WIDTH, points: p, forest_path: M.FOREST_PATHS.includes(i), length: r2(p.slice(1).reduce((s, q, k) => s + Math.hypot(q[0] - p[k][0], q[1] - p[k][1]), 0)) })),
     stream: { width: M.STREAM.width, points: M.STREAM.points, depth_visual: '수면 높이 0.02m, 바닥 -0.02m', bank_stones: (instanced.stream_bank_stone || { instances: [] }).instances.length },

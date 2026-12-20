@@ -29,6 +29,32 @@ const mk = (n) => {
   const arc = M.stoneArc(M.stoneLaunch(60, 100, 1.6, 0, 0.45), m.col);
   check(arc.end.t > 1 && Math.hypot(arc.end.x - 60, arc.end.y - 100) > 12, '위를 보고 던지면 멀리 날아감');
 }
+{ // 돌무더기: 다 쓰면 무더기에서 3개까지 다시 채우고, 무더기는 한동안 빈다. 느려진 창귀는 또 맞아도 효과 없음
+  const { m, evs } = mk(3); T += 20000;
+  const [h, h2] = m.humans(), g = m.ghosts()[0];
+  check(m.M.STONE_PILES.length === M.stonePileCount(m.M.MAP_SIZE), `돌무더기 ${m.M.STONE_PILES.length}곳`);
+  const q = m.M.STONE_PILES[0];
+  h.stones = 0; h.x = q.x + 1; h.y = q.y; h.lastPosAt = T;
+  m.onInteract(h.id, { kind: 'stones', id: 0, phase: 'start' });
+  for (let i = 0; i < 40; i++) { T += 50; m.tick(0.05); }
+  check(h.stones === C.STONE_USES, '돌무더기에서 돌을 다시 채움');
+  check(evs.some(e => e.kind === 'pileTaken' && e.pile === 0), '무더기를 썼다고 알림');
+  h2.stones = 1; h2.x = q.x - 1; h2.y = q.y; h2.lastPosAt = T;
+  m.onInteract(h2.id, { kind: 'stones', id: 0, phase: 'start' });
+  for (let i = 0; i < 40; i++) { T += 50; m.tick(0.05); }
+  check(h2.stones === 1, '빈 무더기에서는 못 채움');
+  check(m.snapshotFor(h2.id).pe.some(([i]) => i === 0), '스냅샷에 빈 무더기');
+  T += C.STONE_PILE_REGROW_S * 1000; m.tick(0.05);
+  m.onInteract(h2.id, { kind: 'stones', id: 0, phase: 'start' });
+  for (let i = 0; i < 40; i++) { T += 50; m.tick(0.05); }
+  check(h2.stones === C.STONE_USES, '다시 쌓이면 또 채움');
+  h.stones = 3; h.x = 60; h.y = 92; g.x = 60.3; g.y = 83; h.lastPosAt = T; g.lastPosAt = T; h.stoneReadyAt = 0;
+  g.slowUntil = T + 3000; g.stunUntil = 0;
+  m.onThrow(h.id, { x: 60, y: 92, yaw: 0, pitch: 0.05, eye: 1.6 });
+  for (let i = 0; i < 30; i++) { T += 50; m.tick(0.05); }
+  check(evs.some(e => e.kind === 'stoneHit' && e.immune), '느려진 창귀는 또 맞아도 튕김');
+  check(g.stunUntil < T, '튕기면 휘청이지 않음');
+}
 { // 기력: 지연(0~200ms)이 있어도 6초 달리면 바닥
   const { m } = mk(3); T += 20000;
   const h = m.humans()[0]; h.x = 60; h.y = 100; h.lastPosAt = T;
@@ -230,6 +256,7 @@ const mk = (n) => {
       ...mp.GEUMJUL.map(g => ['금줄', [g.x, g.y]]),
       ...mp.CAVES.map(c => ['굴 출구', [c.exit.x, c.exit.y]]),
       [ '호식총 앞', [mp.SHRINE.x, mp.SHRINE.y + mp.SHRINE.mound + 1]],
+      ...mp.STONE_PILES.map(q => ['돌무더기', [q.x, q.y]]),
     ];
     const bad = pts.filter(([, p]) => !free(p)).map(([k, p]) => k + ' ' + p.join(','));
     check(!bad.length, `${L}m: 자리들이 막히지 않음 ${bad.slice(0, 4).join(' / ')}`);

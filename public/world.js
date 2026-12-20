@@ -495,6 +495,30 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   // ---------------------------------------------------------------- 도구, 도깨비불(가짜 도구)
   L('tool_model');
   W.toolObjs = M.TOOLS.map((tool) => { const g = A.makeToolModel(tool.key); g.visible = false; S.add(g); return g; });
+  // 돌무더기(사람이 돌을 다시 채우는 곳): 쌓인 돌(full)과, 비었을 때도 남는 바닥 돌(base)
+  L('stone_piles');
+  {
+    const pileMat = A.lambert(0xa29d92, { map: TX.stoneTex() });
+    const baseMat = A.lambert(0x77736b, { map: TX.stoneTex() });
+    const geos = [A.rockGeometry(51, 2, 0.22), A.rockGeometry(52, 2, 0.25), A.rockGeometry(53, 2, 0.2)];
+    W.pileObjs = (M.STONE_PILES || []).map((q, i) => {
+      const r = M.mulberry32(9000 + i * 31);
+      const full = new THREE.Group(), base = new THREE.Group();
+      const put = (grp, mat, x, y, z, s, sy) => { const m = new THREE.Mesh(geos[Math.floor(r() * 3)], mat); m.position.set(x, y, z); m.scale.set(s, s * sy, s * (0.8 + r() * 0.4)); m.rotation.y = r() * 6; grp.add(m); };
+      for (let k = 0; k < 5; k++) { const a = k / 5 * TAU + r(), d = 0.55 + r() * 0.2; put(base, baseMat, Math.cos(a) * d, 0.05, Math.sin(a) * d, 0.2 + r() * 0.08, 0.5); }
+      for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + r(), d = 0.3 + r() * 0.15; put(full, pileMat, Math.cos(a) * d, 0.12, Math.sin(a) * d, 0.17 + r() * 0.06, 0.75); }
+      for (let k = 0; k < 4; k++) { const a = k / 4 * TAU + r(), d = 0.12 + r() * 0.08; put(full, pileMat, Math.cos(a) * d, 0.3, Math.sin(a) * d, 0.15 + r() * 0.04, 0.75); }
+      put(full, pileMat, 0, 0.45, 0, 0.14, 0.8);
+      const g = new THREE.Group();
+      const fm = A.mergeByMaterial(full), bm = A.mergeByMaterial(base);
+      g.add(fm, bm);
+      g.position.set(q.x, 0, q.y);
+      g.userData.full = fm;
+      S.add(g);
+      return g;
+    });
+    W.setPile = (i, on) => { const g = W.pileObjs[i]; if (g) g.userData.full.visible = on; };
+  }
   W.wispObjs = Array.from({ length: C.WISP_COUNT }, (_, i) => {
     const g = A.makeToolModel(M.TOOLS[(i * 2 + 1) % M.TOOLS.length].key);
     const blue = A.glowSprite(0x6fa8ff, 1.2); blue.position.y = 0.35; blue.material.opacity = 0; g.add(blue);

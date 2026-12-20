@@ -149,6 +149,8 @@ export class Match {
     this.ritual = 0;
     this.ritualOpen = false;
     this.flying = []; this.stoneSeq = 0;
+    // 돌무더기: 비었다가 다시 쌓이는 시각(0이면 돌이 있다)
+    this.piles = (this.M.STONE_PILES || []).map(() => 0);
     this.clueRead = false;
 
     // ---- 등불(장식, 늘 켜짐)과 사보타지
@@ -191,6 +193,7 @@ export class Match {
       ghostDelay: this.ghostDelayS,
       players: [...this.ps.values()].map(p => ({ id: p.id, name: p.name, role: p.role, bot: !!p.bot })),
       tools: this.tools.map(t => ({ x: t.x, y: t.y })),
+      piles: (this.M.STONE_PILES || []).map(q => [q.x, q.y]),
       me: me ? { x: me.x, y: me.y, yaw: me.yaw, tp: me.tp } : null,
     };
   }
@@ -326,7 +329,7 @@ export class Match {
 
     // 길게 누르기 동작
     const holds = {
-      pickup: H, place: H, rescue: H, ritual: H, geumjul: H,
+      pickup: H, place: H, rescue: H, ritual: H, geumjul: H, stones: H,
       search: G,
     };
     if (!holds[kind]) return;
@@ -337,7 +340,7 @@ export class Match {
   holdTime(kind) {
     return {
       pickup: C.PICKUP_HOLD_S, place: C.PLACE_HOLD_S, rescue: C.RESCUE_HOLD_S,
-      ritual: C.RITUAL_HOLD_S, geumjul: C.GEUMJUL_HOLD_S, search: C.SEARCH_HOLD_S,
+      ritual: C.RITUAL_HOLD_S, geumjul: C.GEUMJUL_HOLD_S, search: C.SEARCH_HOLD_S, stones: C.STONE_PILE_HOLD_S,
     }[kind];
   }
 
@@ -369,6 +372,10 @@ export class Match {
       case 'search': {
         const s = this.M.HIDING_SPOTS[iid | 0];
         return s && dist(p.x, p.y, s.x, s.y) <= C.SEARCH_RADIUS + slack;
+      }
+      case 'stones': {
+        const q = (this.M.STONE_PILES || [])[iid | 0];
+        return !!q && p.stones < C.STONE_USES && now() >= (this.piles[iid | 0] || 0) && dist(p.x, p.y, q.x, q.y) <= C.STONE_PILE_RADIUS + slack;
       }
     }
     return false;
@@ -416,6 +423,16 @@ export class Match {
           this.ev({ kind: 'rescued', id: q.id, by: p.id });
           this.sound('bell', cv.rescue.x, cv.rescue.y, 0.6);
         }
+        break;
+      }
+      case 'stones': {
+        const i = a.id | 0, q = this.M.STONE_PILES[i];
+        const got = C.STONE_USES - p.stones;
+        p.stones = C.STONE_USES;
+        this.piles[i] = now() + C.STONE_PILE_REGROW_S * 1000;
+        this.sound('stoneLand', q.x, q.y, 0.5);
+        this.ev({ kind: 'pileTaken', pile: i, by: p.id, dur: C.STONE_PILE_REGROW_S });
+        if (!p.bot) this.evTo(p.id, { kind: 'stonesGot', n: got, left: p.stones });
         break;
       }
       case 'search': {
@@ -722,7 +739,13 @@ export class Match {
         }
         f.i++;
       }
-      if (hit) {
+      if (hit && C.STONE_IMMUNE_WHILE_SLOW && t < hit.g.slowUntil) {
+        // 이미 맞아 느려진 창귀: 튕겨 나갈 뿐 아무 효과 없다
+        this.ev({ kind: 'stoneHit', sid: f.sid, by: f.by, gid: hit.g.id, x: r2(hit.x), y: r2(hit.y), h: r2(hit.h), immune: 1 });
+        this.sound('stoneLand', hit.x, hit.y, 0.8);
+        this.lastNoise = { x: hit.x, y: hit.y, at: t, kind: 'stone' };
+        this.flying.splice(k, 1);
+      } else if (hit) {
         const g = hit.g;
         g.hitAt = t; g.stunUntil = t + C.STONE_STUN_S * 1000; g.slowUntil = t + (C.STONE_STUN_S + C.STONE_SLOW_S) * 1000;
         if (g.action) { if (!g.bot) this.evTo(g.id, { kind: 'actionFail', what: g.action.kind, why: 'hit' }); g.action = null; }
@@ -924,6 +947,8 @@ export class Match {
         return { s: tl.state === 'ground' ? 0 : tl.state === 'carried' ? 1 : 2, x: r2(tl.x), y: r2(tl.y), by: tl.by };
       }),
       lamps: this.lamps.map(v => (v ? 1 : 0)),
+      // 비어 있는 돌무더기 [번호, 다시 쌓이기까지 남은 초]
+      pe: this.piles.map((u, i) => [i, u]).filter(([, u]) => u > t).map(([i, u]) => [i, Math.round((u - t) / 100) / 10]),
       ritual: this.ritualOpen ? Math.round((this.ritual / C.RITUAL_HOLD_S) * 100) / 100 : -1,
       need: this.ritualNeed(),
       // 사보타지 상태. gj: 금줄 [남은 초, 진행 0~1, 당산나무 붙잡음, 장승 붙잡음], fog: 안개 남은 초, wisp: 도깨비불 [[x,y,남음]]

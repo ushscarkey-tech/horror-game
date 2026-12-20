@@ -47,7 +47,13 @@ export function godotMap(src) {
       return o;
     });
   }
-  return { semantic: src.semantic, instanced };
+  // 돌무더기 자리는 맵 자료(docs/map)를 다시 만들지 않아도 되게 여기서 넣는다(혼자하기용. 같이 하기는 서버가 start로 알려 준다)
+  const semantic = { ...src.semantic };
+  if (!semantic.stone_piles) {
+    const mp = M.getMap(M.normMapSize(Number(semantic.map_size) || M.BASE_SIZE));
+    semantic.stone_piles = mp.STONE_PILES.map(q => ({ id: q.id, x: q.x, y: q.y }));
+  }
+  return { semantic, instanced };
 }
 
 export function godotRules() {

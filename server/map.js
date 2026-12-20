@@ -313,9 +313,82 @@ function makeMap(L) {
   m.JANGDOK.forEach(([x, y]) => hs.push({ id: hs.length, kind: 'jar', x, y }));
   m.BUILDINGS.forEach(b => { if (b.maru) hs.push({ id: hs.length, kind: 'maru', x: b.maru.x, y: b.maru.y, building: b.key }); });
   m.HIDING_SPOTS = hs;
+  addStonePiles(m);
 
   addFunctions(m);
   return m;
+}
+
+// ---------------------------------------------------------------- 돌무더기
+// 길가(길 가장자리 바로 바깥)에 돌무더기를 고르게 흩어 둔다. 사람은 여기서 돌을 다시 채운다.
+// 개수: 120m 6, 170m 11, 240m 20, 290m 27. 시드와 무관해서 서버·웹·Godot가 같은 자리를 쓴다.
+export function stonePileCount(L) { return Math.round(6 * Math.pow(L / BASE_SIZE, 1.7)); }
+function addStonePiles(m) {
+  const L = m.MAP_SIZE;
+  const r1 = v => Math.round(v * 10) / 10;
+  const rects = [], circles = [], lines = [];
+  for (const b of m.BUILDINGS) rects.push([b.x, b.y, b.x + b.w, b.y + b.h + (b.maru ? BUILDING.maruDepth : 0)]);
+  for (const w of m.WALLS) lines.push([w.pts, 1.2]);
+  lines.push([m.FENCE, 1.0]);
+  circles.push([m.SHRINE.x, m.SHRINE.y, m.SHRINE.radius + 4], [m.WELL.x, m.WELL.y, 3.5], [m.CLUE.x, m.CLUE.y, 3.5], [m.DANGSAN.x, m.DANGSAN.y, 5]);
+  for (const c of m.CAVES) circles.push([c.x, c.y, c.rescue.r + 3]);
+  for (const [x, y] of m.LAMPS) circles.push([x, y, 2]);
+  for (const [x, y, , r] of m.BUSHES) circles.push([x, y, r + 1.5]);
+  for (const [x, y] of m.HAYSTACKS) circles.push([x, y, 2.6]);
+  for (const [x, y] of m.JANGDOK) circles.push([x, y, 2.8]);
+  for (const [x, y] of m.EDGE_TREES) circles.push([x, y, 1.6]);
+  for (const t of m.TOOLS) for (const [x, y] of t.spots) circles.push([x, y, 5]);
+  for (const g of m.GEUMJUL) circles.push([g.x, g.y, 4]);
+  for (const [x, y] of m.JANGSEUNG) circles.push([x, y, 3]);
+  circles.push([m.ENTRANCE[0], L - 4, 12]);
+  for (const [x, y] of m.GHOST_STARTS) circles.push([x, y, 10]);
+  const ok = (x, y) => {
+    if (x < 4 || y < 4 || x > L - 4 || y > L - 4) return false;
+    if (pointInPoly(x, y, m.FOREST_POLY)) return false;
+    if (Math.abs(x - m.streamXAt(y)) < m.STREAM.width / 2 + 2.5) return false;
+    for (const [cx, cy, r] of circles) if (Math.hypot(x - cx, y - cy) < r) return false;
+    for (const [x0, y0, x1, y1] of rects) if (distToRect(x, y, x0, y0, x1, y1) < 1.5) return false;
+    for (const [pts, hw] of lines) if (distToPolyline(x, y, pts) < hw) return false;
+    // 다른 길 위에 놓이지 않게
+    for (const p of m.PATHS) if (distToPolyline(x, y, p) < PATH_WIDTH / 2 + 0.5) return false;
+    return true;
+  };
+  // 후보: 길을 따라 3m마다, 양쪽 가장자리 바깥 1m
+  const cand = [];
+  const off = PATH_WIDTH / 2 + 1.0;
+  for (const p of m.PATHS) {
+    for (let i = 0; i < p.length - 1; i++) {
+      const [ax, ay] = p[i], [bx, by] = p[i + 1];
+      const len = Math.hypot(bx - ax, by - ay);
+      if (len < 0.5) continue;
+      const nx = -(by - ay) / len, ny = (bx - ax) / len;
+      for (let d = 1.5; d < len; d += 3) {
+        const x = ax + (bx - ax) * d / len, y = ay + (by - ay) * d / len;
+        for (const sd of [1, -1]) {
+          const cx = x + nx * off * sd, cy = y + ny * off * sd;
+          if (ok(cx, cy)) cand.push([r1(cx), r1(cy)]);
+        }
+      }
+    }
+  }
+  // 가장 먼 점 고르기: 호식총에서 가까운 것부터 시작해, 이미 고른 것들에서 가장 먼 후보를 차례로
+  const n = Math.min(stonePileCount(L), cand.length);
+  const piles = [];
+  if (cand.length) {
+    let first = cand[0], bd = Infinity;
+    for (const c of cand) { const d = Math.hypot(c[0] - m.SHRINE.x, c[1] - m.SHRINE.y); if (d < bd) { bd = d; first = c; } }
+    piles.push(first);
+    const md = cand.map(c => Math.hypot(c[0] - first[0], c[1] - first[1]));
+    while (piles.length < n) {
+      let bi = -1, bv = -1;
+      for (let i = 0; i < cand.length; i++) if (md[i] > bv) { bv = md[i]; bi = i; }
+      if (bi < 0 || bv < 4) break;
+      const c = cand[bi];
+      piles.push(c);
+      for (let i = 0; i < cand.length; i++) md[i] = Math.min(md[i], Math.hypot(cand[i][0] - c[0], cand[i][1] - c[1]));
+    }
+  }
+  m.STONE_PILES = piles.map(([x, y], id) => ({ id, x, y }));
 }
 
 // ---------------------------------------------------------------- 빈 땅 채우기(큰 맵)
@@ -776,7 +849,7 @@ function addFunctions(m) {
 // 서버는 방마다 크기가 다를 수 있으니 이 값들 대신 getMap(size)를 쓴다.
 export let MAP_SIZE, SCALE, mapPoint, FOREST_POLY, FOREST_TREE_COUNT, EDGE_TREES, GROVE_TREES, STREAM, PATHS, BUILDINGS, WALLS, FENCE,
   YARD, DANGSAN, SHRINE, WELL, CLUE, CAVES, CAVE, GHOST_STARTS, HUMAN_STARTS, JANGSEUNG, ENTRANCE, TOOLS, BUSHES, HAYSTACKS, JANGDOK,
-  HIDING_SPOTS, LAMPS, GEUMJUL, HAMLETS, GROVES,
+  HIDING_SPOTS, LAMPS, GEUMJUL, HAMLETS, GROVES, STONE_PILES,
   nearestCave, ghostStart, humanStart, streamXAt, generateForestTrees, buildColliders, stoneArc, resolveMove, grabBlocked, inWallish, clampJail;
 
 export function useMap(size) {
@@ -784,7 +857,7 @@ export function useMap(size) {
   ({
     MAP_SIZE, SCALE, mapPoint, FOREST_POLY, FOREST_TREE_COUNT, EDGE_TREES, GROVE_TREES, STREAM, PATHS, BUILDINGS, WALLS, FENCE,
     YARD, DANGSAN, SHRINE, WELL, CLUE, CAVES, CAVE, GHOST_STARTS, HUMAN_STARTS, JANGSEUNG, ENTRANCE, TOOLS, BUSHES, HAYSTACKS, JANGDOK,
-    HIDING_SPOTS, LAMPS, GEUMJUL, HAMLETS, GROVES,
+    HIDING_SPOTS, LAMPS, GEUMJUL, HAMLETS, GROVES, STONE_PILES,
     nearestCave, ghostStart, humanStart, streamXAt, generateForestTrees, buildColliders, stoneArc, resolveMove, grabBlocked, inWallish, clampJail,
   } = m);
   return m;

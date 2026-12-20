@@ -50,8 +50,14 @@ export const CONFIG = {
   EYE_HEIGHT_CROUCH: 1.05,
   // 돌 던지기(T 누르고 조준, 떼면 던짐): 포물선으로 날아가 떨어진 곳에서 소리가 난다.
   // 창귀에게 맞으면 잠깐 휘청이고(못 잡음) 한동안 느려진다
-  STONE_USES: 3,
+  STONE_USES: 3,              // 처음 들고 있는 돌이자 들 수 있는 최대 개수
   STONE_COOLDOWN_S: 10,
+  // 돌무더기: 마을 길가 곳곳. 곁에서 E를 길게 누르면 돌을 최대치까지 채우고, 무더기는 한동안 비었다가 다시 쌓인다
+  STONE_PILE_RADIUS: 1.8,
+  STONE_PILE_HOLD_S: 1.2,
+  STONE_PILE_REGROW_S: 45,
+  // 맞아서 느려진 동안 또 맞으면 아무 효과가 없다(여럿이 번갈아 던져 창귀를 계속 묶어 두지 못하게)
+  STONE_IMMUNE_WHILE_SLOW: true,
   STONE_STUN_S: 0.9,
   STONE_SLOW_S: 4,
   STONE_SLOW_MUL: 0.5,

@@ -36,6 +36,7 @@ scripts/i18n.gd       한국어/일본어 문구(일본어는 원어민 검수 �
 scripts/config.gd     규칙 상수(원작 값)
 shaders/              땅, 지붕, 벽, 잎, 바위, 풀, 물, 하늘, 창귀 옷
 tests/solo_test.gd    자동 시험: godot --headless --path . -s res://tests/solo_test.gd
+tests/stone_pile_test.gd  돌무더기 시험(혼자하기). 같이 하기는 tests/net_pile_test.gd(서버 3100, GMG_TEST_TP=1 GMG_INTRO_S=0)
 ```
 
 ## 2단계: 인트로, 돌, 사보타지

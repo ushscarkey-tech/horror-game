@@ -237,6 +237,11 @@ export class Minimap {
         ctx.fillStyle = '#1a1006'; ctx.fillText(TOOL_ICON[M.TOOLS[i].key], X(p.x), Y(p.y) + 0.5);
       }
     }
+    // 돌무더기(사람만): 빈 것은 흐리게
+    if (H && s.pe && M.STONE_PILES) {
+      const pe = new Set(s.pe.map(q => q[0]));
+      for (const q of M.STONE_PILES) dot(q.x, q.y, 2.4 * fs, pe.has(q.id) ? 'rgba(110,108,100,.55)' : '#c9c3b5', '#111');
+    }
     // 금줄 자리
     if (s.sab.gj) M.GEUMJUL.forEach((sp, i) => dot(sp.x, sp.y, 5 * fs, s.sab.gj[2 + i] ? '#ffd070' : '#ff6a4a', '#000'));
     // 호식총에 놓인 수

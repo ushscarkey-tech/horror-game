@@ -50,6 +50,7 @@ func _on_windup() -> void:
 
 func start() -> void:
 	stones = C.STONE_USES
+	main.piles.build(main.sem.get("stone_piles", []))
 	stone_ready = 0.0
 	aiming = false
 	now = 0.0
@@ -78,6 +79,7 @@ func wisp_active() -> bool:
 
 func process(dt: float) -> void:
 	now += dt
+	main.piles.tick(dt)
 	var p: Player = main.player
 	var g: Ghost = main.ghost
 	_stones(dt, p, g)
@@ -131,9 +133,14 @@ func _stones(_dt: float, p: Player, g: Ghost) -> void:
 		var d := Vector2(n.position.x, n.position.z).distance_to(g.pos2)
 		if d <= StoneArc.GHOST_R and n.position.y <= StoneArc.GHOST_H:
 			s["hit"] = true
-			g.hit_by_stone()
-			main.sfx.play_at("stoneHit", n.position, 1.0)
-			main.hud.show_msg(I18n.t("ev_stone_hit"), 2.5)
+			if C.STONE_IMMUNE_WHILE_SLOW and g.is_slowed():
+				# 이미 맞아 느려진 창귀: 튕겨 나갈 뿐
+				main.sfx.play_at("stoneLand", n.position, 0.8)
+				main.hud.show_msg(I18n.t("ev_stone_immune"), 2.5)
+			else:
+				g.hit_by_stone()
+				main.sfx.play_at("stoneHit", n.position, 1.0)
+				main.hud.show_msg(I18n.t("ev_stone_hit"), 2.5)
 			# 그 자리에서 떨어진다
 			s["end"] = {"x": n.position.x, "y": n.position.z, "t": s["t"], "wall": true}
 			s["i"] = s["pts"].size() - 1

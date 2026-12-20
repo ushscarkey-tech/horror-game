@@ -314,6 +314,10 @@ func _animate(dt: float) -> void:
 		elif lunge_t < 0.35:
 			model.rotation.x = 0.35 * (1.0 - lunge_t / 0.35)
 
+## 맞아서 느려진 중(이때 또 맞으면 효과 없음)
+func is_slowed() -> bool:
+	return t < slow_until
+
 ## 돌에 맞음
 func hit_by_stone() -> void:
 	unmask("stone")

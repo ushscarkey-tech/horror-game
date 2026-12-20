@@ -214,6 +214,8 @@ func _begin(m: Dictionary) -> void:
 		main.add_child(n)
 		tool_nodes.append(n)
 		main.hud.set_tool_state(sem["tools"][i]["key"], 0)
+	# 돌무더기: 서버가 알려 준 자리(옛 서버는 없음)
+	main.piles.build(m.get("piles", []) if m.get("piles") is Array else [])
 	var me: Dictionary = m["me"] if m.get("me") != null else {"x": main.human_start().x, "y": main.human_start().y - 6.0, "yaw": 0, "tp": 0}
 	tp = int(me["tp"])
 	main.player.setup(main.col, Vector2(me["x"], me["y"]))
@@ -301,6 +303,8 @@ func _snap(s: Dictionary) -> void:
 	dg_left = float(me0.get("dg", 0.0))
 	if role == "ghost" and me0.has("grab") and lunge_t > 0.4:
 		grab_ready = clock + float(me0["grab"])
+	if s.get("pe") is Array:
+		main.piles.apply_empty(s["pe"])
 	tool_state = s["tools"]
 	for i in tool_state.size():
 		var tl: Dictionary = tool_state[i]
@@ -430,6 +434,10 @@ func _event(e: Dictionary) -> void:
 			main.sfx.play_at("ui", Vector3.ZERO, 0.4, true)
 		"stoneOk":
 			main.hud.show_msg(I18n.t("ev_stone_ok") % int(e.get("left", 0)), 2.0)
+		"stonesGot":
+			main.hud.show_msg(I18n.t("ev_stones_got") % int(e.get("left", C.STONE_USES)), 2.0)
+		"pileTaken":
+			main.piles.set_left(int(e.get("pile", -1)), float(e.get("dur", C.STONE_PILE_REGROW_S)))
 		"ritualOpen":
 			main.hud.show_msg(I18n.t("all_placed"), 5.0)
 		"placed":
@@ -458,6 +466,10 @@ func _event(e: Dictionary) -> void:
 			if e["by"] != my_id:
 				main.sab_fx.throw_stone(e["L"])
 		"stoneHit":
+			if e.has("immune"):
+				if e.get("by") == my_id:
+					main.hud.show_msg(I18n.t("ev_stone_immune"), 2.5)
+				return
 			if e["gid"] == my_id:
 				main.hud.show_msg(I18n.t("ev_stone_hit_me"), 2.5)
 			elif e.get("by") == my_id:
@@ -649,6 +661,10 @@ func _candidate() -> Array:
 			best = ["pickup", 100 + int(w[3]), true]
 	if not best.is_empty():
 		return best
+	# 돌무더기: 돌이 다 차 있지 않고 무더기에 돌이 있을 때
+	var pk: int = main.piles.nearest(pos)
+	if pk >= 0 and int(snap.get("me", {}).get("stones", C.STONE_USES)) < C.STONE_USES and main.piles.left[pk] <= 0.0:
+		return ["stones", pk, true]
 	for c in sem["caves"]:
 		if pos.distance_to(Vector2(c["rescue"]["x"], c["rescue"]["y"])) <= c["rescue"]["r"]:
 			for e in snap["players"]:
@@ -673,6 +689,10 @@ func _interact(me: Dictionary) -> void:
 		if c[0] == "pickup":
 			var key: String = main.sab_fx.wisp_key(c[1] - 100) if c[1] >= 100 else sem["tools"][c[1]]["key"]
 			prompt = I18n.t("pickup", I18n.tool_name(key))
+	if c.is_empty() and role == "human" and not jailed and not p.is_hidden() and int(me.get("stones", C.STONE_USES)) < C.STONE_USES:
+		var pk: int = main.piles.nearest(p.pos2)
+		if pk >= 0 and main.piles.left[pk] > 0.0:
+			prompt = I18n.t("pile_empty") % int(ceil(main.piles.left[pk]))
 	if role == "human" and jailed:
 		prompt = I18n.t("jailed_help")
 		var sa: Avatar = avatars.get(spect_id)
