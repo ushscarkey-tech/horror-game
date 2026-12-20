@@ -324,6 +324,7 @@ func _snap(s: Dictionary) -> void:
 			1:
 				if tl["by"] == my_id:
 					n.global_transform = main.player.carry_node.global_transform.scaled_local(Vector3.ONE * 0.5)
+					main.player.holding_t = 0.15
 				elif avatars.has(tl["by"]):
 					var a: Avatar = avatars[tl["by"]]
 					n.global_transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.6), a.global_position + Vector3(-0.3, 1.0, 0))
@@ -785,6 +786,8 @@ func grab() -> void:
 		return
 	grab_ready = clock + C.GRAB_CD_S
 	lunge_t = 0.0
+	if main.player.body:
+		main.player.body.lunge_t = 0.0
 	net.send({"t": "grab", "yaw": snappedf(wrapf(main.player.yaw, -PI, PI), 0.001)})
 	main.sfx.play_at("grab", Vector3.ZERO, 0.8, true)
 
@@ -794,7 +797,9 @@ func _update_lunge(dt: float) -> void:
 	if lunge_t < 0.45:
 		var k := lunge_t / 0.135 if lunge_t < 0.135 else 1.0 - (lunge_t - 0.135) / 0.315
 		cam.fov = 72.0 - 8.0 * k
+		main.player.lunge_k = k
 	elif lunge_t < 0.6:
+		main.player.lunge_k = 0.0
 		cam.fov = 72.0
 	# 손톱 자국: 0.22초 동안 그어지고 0.55초에 사라진다
 	claw.visible = lunge_t < 0.55
@@ -883,8 +888,9 @@ func _update_markers(dt: float) -> void:
 func _aim_point(max_d: float) -> Vector2:
 	var p: Player = main.player
 	var cam: Camera3D = p.cam
-	var o := cam.global_position
-	var dir := -cam.global_transform.basis.z
+	# 3인칭이어도 머리에서 보는 방향으로 잰다
+	var o := p.head_pos()
+	var dir := Vector3(-sin(p.yaw) * cos(p.pitch), sin(p.pitch), -cos(p.yaw) * cos(p.pitch))
 	if dir.y < -0.02:
 		var k := -o.y / dir.y
 		var hit := Vector2(o.x + dir.x * k, o.z + dir.z * k)

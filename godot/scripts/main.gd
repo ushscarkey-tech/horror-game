@@ -67,6 +67,8 @@ func _ready() -> void:
 	add_child(player)
 	player.setup(col, human_start())
 	player.footstep.connect(_on_footstep)
+	player.third = view3
+	player.view_changed.connect(_on_view_changed)
 	ghost = Ghost.new()
 	add_child(ghost)
 	ghost.setup(col, sem, ghost_home())
@@ -279,6 +281,7 @@ var vol_master := 0.8
 var vol_amb := 0.7
 var snd_out := "phones"
 var setup_done := false
+var view3 := false   # 3인칭 시점(F5·마우스 휠)
 
 func _load_settings() -> void:
 	var cf := ConfigFile.new()
@@ -290,6 +293,7 @@ func _load_settings() -> void:
 		vol_amb = float(cf.get_value("g", "vol_amb", 0.7))
 		snd_out = str(cf.get_value("g", "out", "phones"))
 		setup_done = bool(cf.get_value("g", "setup_done", false))
+		view3 = bool(cf.get_value("g", "view3", false))
 	Sfx.set_volumes(vol_master, vol_amb)
 
 func _save_settings() -> void:
@@ -301,6 +305,7 @@ func _save_settings() -> void:
 	cf.set_value("g", "vol_amb", vol_amb)
 	cf.set_value("g", "out", snd_out)
 	cf.set_value("g", "setup_done", setup_done)
+	cf.set_value("g", "view3", view3)
 	cf.save("user://settings.cfg")
 
 # ------------------------------------------------------------------ 흐름
@@ -567,6 +572,7 @@ func _play(dt: float) -> void:
 		var t: Dictionary = tools[i]
 		if t["state"] == 1:
 			t["node"].global_transform = player.carry_node.global_transform.scaled_local(Vector3(0.5, 0.5, 0.5))
+			player.holding_t = 0.15
 		elif t["state"] == 0:
 			var near: bool = player.pos2.distance_to(Vector2(t["pos"].x, t["pos"].z)) < C.TOOL_GLOW_DIST
 			ToolModels.set_glow(t["node"], near, clock)
@@ -1154,3 +1160,10 @@ func _auto_shot(prefix: String) -> void:
 func _unhandled_key_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F3:
 		fps_lbl.visible = not fps_lbl.visible
+	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_F5 and (mode == "play" or mode == "net"):
+		player.toggle_view()
+
+func _on_view_changed(on: bool) -> void:
+	view3 = on
+	_save_settings()
+	hud.show_msg(I18n.t("view_third") if on else I18n.t("view_first"), 1.6)
