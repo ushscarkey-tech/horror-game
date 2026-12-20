@@ -408,7 +408,8 @@ net.on('start', (m) => {
   if (m.intro > 0.5) {
     // 시작 전 전설 이야기와 규칙. 끝나면 클릭해서 시작
     audio.setBgm('story');
-    story = window.__story = new StoryIntro({ game, net, role: m.role, ability: m.ability, onHelp: () => manual.open(m.role === 'ghost' ? 'ghost' : 'human'),
+    story = window.__story = new StoryIntro({ game, net, role: m.role, ability: m.ability,
+      ghosts: (m.players || []).filter(p => p.role === 'ghost').map(p => ({ name: p.name, me: p.id === (m.you || myId) })), onHelp: () => manual.open(m.role === 'ghost' ? 'ghost' : 'human'),
       onFinish: () => {
         story = null;
         audio.setBgm('play');

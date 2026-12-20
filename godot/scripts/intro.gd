@@ -58,6 +58,7 @@ var panel: Control
 var tag_lbl: Label
 var title_lbl: Label
 var body_lbl: Label
+var ghosts_lbl: Label
 var hint_lbl: Label
 var dots_lbl: Label
 var cards: Array = []
@@ -108,6 +109,10 @@ func setup(m: Node3D) -> void:
 	box.add_child(tag_lbl)
 	box.add_child(title_lbl)
 	box.add_child(body_lbl)
+	# 첫 장(역할 공개)에만: 이번 판의 창귀 이름
+	ghosts_lbl = _lbl(24, Color("#ffb4a0"))
+	ghosts_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(ghosts_lbl)
 	hint_lbl = _lbl(16, Color(0.9, 0.86, 0.78, 0.55))
 	hint_lbl.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	hint_lbl.offset_left = -520
@@ -130,11 +135,18 @@ func _lbl(size: int, c: Color) -> Label:
 		l.add_theme_font_override("font", main.hud.font_title)
 	return l
 
-func play(r: String, done: Callable) -> void:
+## ghosts: 이번 판의 창귀 [{"name", "me"}]. 사람·창귀 모두 첫 장에서 본다(혼자하기는 빈 배열).
+func play(r: String, done: Callable, ghosts: Array = []) -> void:
 	role = r
 	on_done = done
 	var L := I18n.lang
-	cards = [{"tag": "", "title": ROLE[r][L][0], "body": ROLE[r][L][1], "shot": SHOTS[0]}]
+	var gl := ""
+	if not ghosts.is_empty():
+		var names: Array = []
+		for g in ghosts:
+			names.append(str(g["name"]) + (" (" + I18n.t("ghosts_me") + ")" if g.get("me", false) else ""))
+		gl = I18n.t("ghosts_tonight") + "   " + "  ·  ".join(names)
+	cards = [{"tag": "", "title": ROLE[r][L][0], "body": ROLE[r][L][1], "shot": SHOTS[0], "ghosts": gl}]
 	var leg: Array = LEGEND[L]
 	for i in leg.size():
 		cards.append({"tag": "傳說" if L == "ko" else "伝説", "title": leg[i][0], "body": leg[i][1], "shot": SHOTS[i]})
@@ -154,6 +166,8 @@ func _go(i: int) -> void:
 	tag_lbl.visible = c["tag"] != ""
 	title_lbl.text = c["title"]
 	body_lbl.text = c["body"]
+	ghosts_lbl.text = c.get("ghosts", "")
+	ghosts_lbl.visible = ghosts_lbl.text != ""
 	var d := ""
 	for k in cards.size():
 		d += "● " if k == i else "○ "

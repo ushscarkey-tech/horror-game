@@ -7,7 +7,8 @@ const $ = ui.$;
 const LEGEND_N = 5;
 
 export class StoryIntro {
-  constructor({ game, net, role, ability, onFinish, onHelp }) {
+  constructor({ game, net, role, ability, ghosts, onFinish, onHelp }) {
+    this.ghosts = ghosts || []; // [{name, me}] 이번 판의 창귀(모두에게 보여 준다)
     this.game = game; this.net = net; this.role = role; this.ability = ability; this.onFinish = onFinish; this.onHelp = onHelp;
     // 카드 목록: 역할 공개 -> 전설 5장 -> 규칙
     this.cards = [{ type: 'role', shot: ROLE_SHOTS[role] || ROLE_SHOTS.human }];
@@ -72,7 +73,7 @@ export class StoryIntro {
     if (c.type === 'role') {
       card.innerHTML = `<div class="you">${escapeHtml(t('youAre'))}</div>
         <div class="role-big ${this.role}"><span class="seal">${this.role === 'ghost' ? '倀' : '人'}</span>${escapeHtml(t('role_' + this.role))}</div>
-        <p>${escapeHtml(t('roleLine_' + this.role))}</p>`;
+        <p>${escapeHtml(t('roleLine_' + this.role))}</p>${this.ghostNames()}`;
       $('storyNext').textContent = t('next');
     } else if (c.type === 'tour') {
       const roleKey = 'tour_' + c.key + '_' + this.role;
@@ -94,6 +95,12 @@ export class StoryIntro {
       $('storyNext').textContent = t('readyBtn');
       $('storyNext').disabled = this.readySent;
     }
+  }
+
+  ghostNames() {
+    if (!this.ghosts.length) return '';
+    const names = this.ghosts.map(g => `<b>${escapeHtml(g.name)}${g.me ? ' (' + escapeHtml(t('ghostsMe')) + ')' : ''}</b>`).join(' · ');
+    return `<div class="ghost-names"><span>${escapeHtml(t('ghostsTonight'))}</span> ${names}</div>`;
   }
 
   ready() {

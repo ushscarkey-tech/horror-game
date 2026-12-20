@@ -231,7 +231,11 @@ func _begin(m: Dictionary) -> void:
 		main.mode = "intro"
 		main.hud.game_ui.visible = false
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		main.intro.play(role, _intro_done)
+		var gs: Array = []
+		for p in m["players"]:
+			if p["role"] == "ghost":
+				gs.append({"name": p["name"], "me": p["id"] == my_id})
+		main.intro.play(role, _intro_done, gs)
 	else:
 		_intro_done()
 
