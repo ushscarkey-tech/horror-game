@@ -10,7 +10,8 @@
     "unit": "node test/unit.mjs",
     "load": "node test/load.js",
     "fuzz": "node test/fuzz.mjs",
-    "host": "node test/host.mjs"
+    "host": "node test/host.mjs",
+    "v2": "node v2/test/rules.mjs"
   },
   "engines": {
     "node": ">=20"

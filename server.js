@@ -9,6 +9,8 @@ import { CONFIG as C } from './server/config.js';
 import { Match } from './server/rules.js';
 import { godotPayload, godotPayloadGz, SERVER_VER, godotLatestBuild } from './server/godot.js';
 
+import { mountV2 } from './v2/server.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -37,7 +39,15 @@ app.use('/godot', express.static(path.join(__dirname, 'public/godot'), {
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'] }));
 
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
+const wss = new WebSocketServer({ noServer: true });
+// 그믐골 v2(v2/server.js): 화면 /v2/, 웹소켓 /v2/ws. 방과 규칙은 이 서버와 따로다
+const v2 = mountV2(app);
+server.on('upgrade', (req, socket, head) => {
+  const p = String(req.url).split('?')[0];
+  if (p === '/ws') wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  else if (p === v2.path) v2.upgrade(req, socket, head);
+  else socket.destroy();
+});
 
 // ------------------------------------------------------------------ 방
 /** @type {Map<string, Room>} */
