@@ -1,6 +1,6 @@
 // HUD, 알림, 오버레이. 게임 로직은 game.js, 문구는 i18n.js.
 import { t, endingKey } from './i18n.js';
-import * as M from '/v2/shared/map.js';
+import * as M from '/shared/map.js';
 
 const $ = (id) => document.getElementById(id);
 const TOOL_ICON = { siru: '甑', soegarak: '箸', dol: '石', maesil: '梅', ssal: '米' };
@@ -126,21 +126,13 @@ export const ui = {
     el.querySelector('.big').textContent = n;
     el.querySelector('.msg').textContent = t(role === 'ghost' ? 'wakeWait_ghost' : 'wakeWait_human');
   },
-  setRole(role, job) {
+  setRole(role) {
     const el = $('roleBadge');
     if (!el) return;
     if (!role) { el.classList.add('hidden'); return; }
     el.classList.remove('hidden');
     el.className = 'role-badge ' + role;
-    el.innerHTML = `<span class="seal">${role === 'ghost' ? '倀' : '人'}</span><span>${escapeHtml(t('role_' + role))}</span>${job ? `<span class="jb">${escapeHtml(t('job_' + job))}</span>` : ''}`;
-  },
-  // 직업 재주(Q)와 남은 시간
-  setJob(job, cd, heavy, fresh) {
-    const el = $('jobTag');
-    if (!job) { el.textContent = ''; return; }
-    const st = heavy ? t('job_heavy') : fresh ? t('job_fresh') : cd > 0 ? t('sec', { n: Math.ceil(cd) }) : t('ready');
-    el.className = heavy || fresh ? 'on' : cd > 0 ? 'wait' : '';
-    el.textContent = `Q ${t('jobQ_' + job)} · ${st}`;
+    el.innerHTML = `<span class="seal">${role === 'ghost' ? '倀' : '人'}</span><span>${escapeHtml(t('role_' + role))}</span>`;
   },
   setHumanHud(text) { $('humanHud').textContent = text || ''; },
 
@@ -160,9 +152,7 @@ export const ui = {
   menuControls(role) {
     $('menuCtrl').innerHTML = t('controls_common') + '<br>' + t(role === 'ghost' ? 'controls_ghost' : 'controls_human');
   },
-  showEnd(winner, reason, isHost, stats, awards) {
-    $('endAwards').innerHTML = (awards || []).slice(0, 5).map(a => `<li><span class="seal">${escapeHtml(t('aw_seal_' + a.key))}</span><div><b>${escapeHtml(t('aw_' + a.key))}</b><p>${escapeHtml(a.name)}</p><small>${escapeHtml(t('awn_' + a.key, { n: a.n }))}</small></div></li>`).join('');
-    $('endAwards').classList.toggle('hidden', !(awards && awards.length));
+  showEnd(winner, reason, isHost, stats) {
     const st = $('endStats');
     if (stats) {
       const m = Math.floor(stats.seconds / 60), sec = stats.seconds % 60;

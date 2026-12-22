@@ -9,8 +9,8 @@ import { Manual, Hints } from './help.js';
 import { Ash } from './ash.js';
 import { ui } from './ui.js';
 import { t, applyStatic, toggleLang, onLang, setVar, setLang, getLang } from './i18n.js';
-import { CONFIG as C } from '/v2/shared/config.js';
-import { autoMapSize } from '/v2/shared/map.js';
+import { CONFIG as C } from '/shared/config.js';
+import { autoMapSize } from '/shared/map.js';
 
 const $ = ui.$;
 const params = new URLSearchParams(location.search);
@@ -59,6 +59,11 @@ $('lobbyHelp').onclick = () => openHelp('goal');
 $('menuHelp').onclick = () => { ui.hide('menu'); openHelp('controls'); };
 $('hintsToggle').checked = hints.enabled;
 $('hintsToggle').onchange = (e) => hints.setEnabled(e.target.checked);
+// 3인칭 시점(메뉴, F5, 마우스 휠)
+const viewText = () => { $('viewLabel').textContent = getLang() === 'ja' ? '三人称視点（F5・マウスホイール）' : '3인칭 시점(F5, 마우스 휠)'; };
+viewText(); onLang(viewText);
+$('viewToggle').checked = localStorage.getItem('gmg_view3') === '1';
+$('viewToggle').onchange = (e) => { localStorage.setItem('gmg_view3', e.target.checked ? '1' : '0'); if (game) game.setView3(e.target.checked); };
 $('music').value = String(audio.music);
 $('music').oninput = (e) => audio.setMusic(+e.target.value);
 // 첫 입력 뒤 소리를 켜고 메뉴 음악을 튼다(브라우저 자동 재생 정책)
@@ -74,7 +79,6 @@ for (const ev of ['pointerdown', 'touchend', 'click', 'keydown']) document.addEv
 $('langBtn').onclick = () => toggleLang();
 $('menuLang').onclick = () => toggleLang();
 onLang(() => {
-  net.send({ t: 'lang', lang: getLang() }); // 읽어 줄 말이 바뀐다
   ui.relabelTools();
   if (room) renderLobby();
   if (game) { ui.menuControls(game.me.role); game.updateRoleHud(); }
@@ -175,14 +179,14 @@ $('createBtn').onclick = () => {
   audio.init();
   const name = getName(); if (!name) return;
   practice = false;
-  net.send({ t: 'create', name, lang: getLang(), ver: pageVer || undefined });
+  net.send({ t: 'create', name, ver: pageVer || undefined });
 };
 // 혼자 연습하기: 방을 만들고 창귀 봇과 5분짜리 판을 바로 시작한다
 $('practiceBtn').onclick = () => {
   audio.init();
   const name = getName(); if (!name) return;
   practice = true; practicePending = true;
-  net.send({ t: 'create', name, lang: getLang(), ver: pageVer || undefined });
+  net.send({ t: 'create', name, ver: pageVer || undefined });
 };
 const doJoin = () => {
   audio.init();
@@ -190,7 +194,7 @@ const doJoin = () => {
   const code = $('codeInput').value.trim().toUpperCase();
   if (code.length !== C.ROOM_CODE_LEN) { setStatus(t('err_no_room')); return; }
   const s = net.session;
-  net.send({ t: 'join', code, name, token: s && s.code === code ? s.token : undefined, lang: getLang(), ver: pageVer || undefined });
+  net.send({ t: 'join', code, name, token: s && s.code === code ? s.token : undefined, ver: pageVer || undefined });
 };
 $('joinBtn').onclick = doJoin;
 $('codeInput').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
@@ -318,8 +322,7 @@ function renderLobby() {
     const n = document.createElement('span'); n.textContent = p.name + (p.id === myId ? '  ·' : '');
     const tag = document.createElement('span'); tag.className = 'tag' + (p.id === room.host ? ' host' : '');
     tag.textContent = p.id === room.host ? t('host') : p.connected ? '' : t('offline');
-    const lg = document.createElement('span'); lg.className = 'tag lang'; lg.textContent = t('langTag_' + (p.lang === 'ko' ? 'ko' : 'ja'));
-    li.append(n, lg, tag);
+    li.append(n, tag);
     if (pickMode) {
       const g = document.createElement('span'); g.className = 'tag ghost';
       g.textContent = picked.has(p.id) ? '👹 ' + t('ghostRole') : '';
@@ -410,7 +413,7 @@ net.on('start', (m) => {
   if (m.intro > 0.5) {
     // 시작 전 전설 이야기와 규칙. 끝나면 클릭해서 시작
     audio.setBgm('story');
-    story = window.__story = new StoryIntro({ game, net, role: m.role, ability: m.ability, job: m.job, words: m.words,
+    story = window.__story = new StoryIntro({ game, net, role: m.role, ability: m.ability,
       ghosts: (m.players || []).filter(p => p.role === 'ghost').map(p => ({ name: p.name, me: p.id === (m.you || myId) })), onHelp: () => manual.open(m.role === 'ghost' ? 'ghost' : 'human'),
       onFinish: () => {
         story = null;
@@ -442,8 +445,8 @@ function showEnding(m) {
   audio.setBgm('end');
   hints.hide();
   // 결말과 후일담 카드를 보여 준 뒤 기록 화면
-  if (resumed) ui.showEnd(m.winner, m.reason, room && room.host === myId, m.stats, m.awards);
-  else outro = playOutro({ winner: m.winner, reason: m.reason, stats: m.stats, awards: m.awards, isHost: room && room.host === myId, onDone: () => { outro = null; } });
+  if (resumed) ui.showEnd(m.winner, m.reason, room && room.host === myId, m.stats);
+  else outro = playOutro({ winner: m.winner, reason: m.reason, stats: m.stats, isHost: room && room.host === myId, onDone: () => { outro = null; } });
 }
 
 $('clickToPlay').onclick = () => game && game.lock();

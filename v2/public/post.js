@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import './atmos.js';
-import * as M from '/v2/shared/map.js';
+import * as M from '/shared/map.js';
 
 const KEY = 'gmg_quality';
 export function getQuality() {
@@ -229,7 +229,8 @@ export function setupMoonShadows(renderer, scene, moon) {
     // 땅이 비스듬히 보일 때 흐려지지 않게
     for (const mm of mats) if (mm.map && mm.map.anisotropy < maxAniso) { mm.map.anisotropy = maxAniso; mm.map.needsUpdate = true; }
     // 표면 요철: 색 텍스처를 그대로 높이로 써서 등불 빛이 흙, 돌, 초가에 결을 만든다(텍스처 한 번 더 읽는 정도)
-    for (const mm of mats) if (mm.map && mm.isMeshLambertMaterial && !mm.bumpMap && !mm.transparent && !(mm.alphaTest > 0)) { mm.bumpMap = mm.map; mm.bumpScale = 2.2; mm.needsUpdate = true; }
+    for (const mm of mats) if (mm.map && mm.isMeshLambertMaterial && !mm.bumpMap && !mm.normalMap && !mm.transparent && !(mm.alphaTest > 0)) { mm.bumpMap = mm.map; mm.bumpScale = 2.2; mm.needsUpdate = true; }
+    if (o.userData.castLeaf) { o.castShadow = o.receiveShadow = true; return; }
     if (m.transparent) return;
     o.receiveShadow = true;
     if (!flat(o.geometry) && !(m.alphaTest > 0)) o.castShadow = true;

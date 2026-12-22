@@ -1,20 +1,19 @@
 // 그믐골 게임 화면: Three.js 장면, 입력, 충돌, 보간, 렌더, 연출.
 import * as THREE from 'three';
-import * as M from '/v2/shared/map.js';
-import { CONFIG as C } from '/v2/shared/config.js';
+import * as M from '/shared/map.js';
+import { CONFIG as C } from '/shared/config.js';
 import * as A from './assets.js';
 import { createWorld } from './world.js';
 import { makeRenderer, View, setupMoonShadows, getQuality } from './post.js';
 import { SHOTS, shotCamera, TOUR_LABELS, tourLabel } from './cinema.js';
 import { Minimap } from './minimap.js';
 import { FogFx } from './fogfx.js';
+import { Hands } from './hands.js';
 import { IS_TOUCH, TouchControls } from './touch.js';
 import { setVar } from './i18n.js';
 import { ui } from './ui.js';
+import { photosReady } from './photo.js';
 import { t } from './i18n.js';
-import { SpellPanel } from './spellui.js';
-import { NightFx } from './nightfx.js';
-import { makeTiger, animateTiger } from './tiger.js';
 
 const FOG_GREY = new THREE.Color(0x3a3f47);
 const TAU = Math.PI * 2;
@@ -57,11 +56,10 @@ export class Game {
     if (this.quality === 'high') {
       setupMoonShadows(this.renderer, this.scene, this.world.moon);
       this.shadowBakeAt = performance.now() + 1500; // 물건이 다 놓인 뒤 한 번 더 굽는다
+      photosReady.then(() => { if (!this.disposed) this.shadowBakeAt = Math.max(this.shadowBakeAt || 0, performance.now() + 300); }); // 잎 그림이 들어온 뒤 잎 그림자까지
       this.perf = { n: 0, slow: 0, stage: 0 };
     }
     this.minimap = new Minimap(this);
-    this.spell = new SpellPanel(this);
-    this.night = new NightFx(this);
     if (IS_TOUCH) this.touchCtl = new TouchControls(this);
     this.buildTourLabels();
     this.bindInput();
@@ -93,11 +91,8 @@ export class Game {
       x: s.me ? s.me.x : 58, y: s.me ? s.me.y : 116,
       yaw: s.me ? s.me.yaw : 0, pitch: 0, tp: s.me ? s.me.tp : 0,
       hidden: null, jailed: false, bob: 0, z: 0, vz: 0,
-      stamina: 1, tired: false, crouch: false, stones: s.job === 'posu' ? C.JOB_POSU_STONES : C.STONE_USES,
-      job: s.job || null, sit: false,
+      stamina: 1, tired: false, crouch: false, stones: C.STONE_USES,
     };
-    this.words = s.words || [];
-    if (this.night) this.night.clear();
     this.roster = new Map();
     for (const p of s.players) this.roster.set(p.id, p);
     this.snap = null;
@@ -145,19 +140,11 @@ export class Game {
     this.lantern = new THREE.PointLight(A.COLORS.lantern, A.COLORS.lanternPower, C.LANTERN_RADIUS, 1.15);
     this.lantern.position.set(0.28, -0.3, -0.35);
     this.camera.add(this.lantern);
-    // 손에 든 청사초롱(화면 오른쪽 아래에 윗부분만 보인다)
-    const lm = new THREE.Group();
-    const lb = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.07, 12), new THREE.MeshBasicMaterial({ color: 0xffc27a }));
-    const lt = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.018, 12), new THREE.MeshBasicMaterial({ color: 0x9a2e24 }));
-    lt.position.y = 0.04;
-    const lbo = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.014, 12), new THREE.MeshBasicMaterial({ color: 0x2a3e78 }));
-    lbo.position.y = -0.038;
-    const lh = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.003, 4, 10, Math.PI), new THREE.MeshBasicMaterial({ color: 0x1a120c }));
-    lh.position.y = 0.055;
-    lm.add(lb, lt, lbo, lh);
-    lm.position.set(0.24, -0.27, -0.55);
-    this.lanternMesh = lm;
-    this.camera.add(lm);
+    // 1인칭 손(사람은 등불을 든다)과 3인칭에서 보이는 내 몸
+    this.handsGroup = new THREE.Group();
+    this.camera.add(this.handsGroup);
+    this.view3 = localStorage.getItem('gmg_view3') === '1';
+    this.viewDist = 2.6; this.viewK = 0;
 
     // 이야기 장면용 창귀(당산나무 아래)
     this.phantom = A.makeGhostModel();
@@ -177,9 +164,8 @@ export class Game {
     if (r) return r;
     // 'dg_'로 시작하면 둔갑한 창귀: 빌린 동료 이름의 사람 모습
     const info = String(id).startsWith('dg_') ? { name: (this.roster.get(asId) || {}).name || '?', role: 'human' } : (this.roster.get(id) || { name: '?', role: 'human' });
-    const obj = info.role === 'ghost' ? A.makeGhostModel() : A.makeHumanModel();
-    const job = info.role === 'human' ? (this.roster.get(asId || id) || {}).job : null;
-    const label = A.textSprite(job ? `${t('jobSeal_' + job)} ${info.name}` : info.name, { height: 0.26 });
+    const obj = info.role === 'ghost' ? A.makeGhostModel() : A.makeHumanModel(info.name);
+    const label = A.textSprite(info.name, { height: 0.26 });
     label.position.y = info.role === 'ghost' ? 2.35 : 2.0;
     obj.add(label);
     obj.visible = false;
@@ -214,6 +200,8 @@ export class Game {
     // 창귀: 왼쪽 클릭으로 낚아채기
     this._md = (e) => { if (e.button === 0 && document.pointerLockElement === this.canvas && !this.over && !this.disposed) this.grab(); };
     document.addEventListener('mousedown', this._md);
+    this._wh = (e) => this.onWheel(e);
+    this.canvas.addEventListener('wheel', this._wh, { passive: false });
     document.addEventListener('pointerlockchange', this._plc);
     this._blur = () => { this.keys.clear(); this.releaseHold(); };
     window.addEventListener('blur', this._blur);
@@ -257,6 +245,7 @@ export class Game {
     const code = e.code;
     if (code === 'Tab' || code === 'Space') e.preventDefault();
     if (!this.active) return;
+    if (code === 'F5') e.preventDefault();
     if (down && e.repeat) return;
     if (down) this.keyDown(code); else this.keyUp(code);
   }
@@ -274,16 +263,14 @@ export class Game {
         return;
       }
       if (code === 'KeyH') { this.onHelp && this.onHelp(); return; }
-      // 의식 자리에 앉아 있을 때: 이동 키나 E로 일어난다
-      if (this.me.sit && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'Space'].includes(code)) { this.standUp(); return; }
-      if (H && /^Digit[1-4]$/.test(code) && this.spell.view && this.spell.view.opts) { this.spell.choose(+code.slice(5) - 1); return; }
+      if (code === 'F5' || code === 'View') { this.setView3(!this.view3); return; }
       if (code === 'Space') { this.me.crouch = false; this.jump(); return; }
       if (code === 'KeyC' && H && !this.me.jailed) { this.me.crouch = !this.me.crouch; this.hints.trigger('crouch'); return; }
       if (code === 'KeyT' && H && !this.me.jailed) { if (!this.keyTHeld) this.startAim(); this.keyTHeld = true; return; }
       if (code === 'KeyM') { this.minimap.toggleBig(); return; }
       if (code === 'KeyE') this.pressE();
       else if (code === 'Grab' && !H) this.grab();
-      else if (code === 'KeyQ') { if (!H) this.useAbility(this.me.ability); else if (!this.me.jailed) this.useAbility('job'); }
+      else if (code === 'KeyQ' && !H) this.useAbility(this.me.ability);
       else if (code === 'KeyF' && !H) this.useAbility('sabGeumjul');
       else if (code === 'KeyG' && !H) this.useAbility('sabFog');
       else if (code === 'KeyV' && !H) this.useAbility('sabWisp');
@@ -317,9 +304,10 @@ export class Game {
     this.aiming = false;
     this.aimFx.visible = false;
     if (!this.canThrow()) return;
+    this.hands && this.hands.throwNow();
     const L = this.launchNow();
     this.net.send({ t: 'throw', x: +this.me.x.toFixed(3), y: +this.me.y.toFixed(3), yaw: this.me.yaw, pitch: this.me.pitch, eye: L.eye });
-    this.me.stoneCd = this.me.job === 'posu' ? C.JOB_POSU_COOLDOWN_S : C.STONE_COOLDOWN_S; // 서버 답을 기다리는 동안 다시 못 던지게
+    this.me.stoneCd = C.STONE_COOLDOWN_S; // 서버 답을 기다리는 동안 다시 못 던지게
   }
   // 지금 던지면 어떻게 날아갈지(서버와 같은 눈높이 계산)
   launchNow() {
@@ -399,12 +387,10 @@ export class Game {
     this.scene.add(mesh, trail);
     this.flying.push({ sid: m.sid, arc, start: performance.now(), mesh, trail, hist: [], done: false, rest: 0 });
   }
-  get stoneMax() { return this.me.job === 'posu' ? C.JOB_POSU_STONES : C.STONE_USES; }
   stoneHit(m) {
     const f = this.flying.find(q => q.sid === m.sid);
     if (f) { f.done = true; f.rest = performance.now() + 400; f.mesh.visible = false; }
     this.puff(m.x, m.h, m.y, 0xe8e0cc, 18, 2.2);
-    if (m.tiger) return; // 알림은 tiger 이벤트가 한다
     if (m.immune) {
       if (m.by === this.me.id) ui.toast(t('stoneHitImmune'), { dur: 2.5 });
       return;
@@ -485,20 +471,8 @@ export class Game {
       this.net.send({ t: 'interact', kind: f.kind, id: f.id, phase: 'start' });
       return;
     }
-    if (f.kind === 'ritual') {
-      // 의식: 한 번 눌러 앉는다. 누르고 있을 필요는 없다
-      this.me.sit = true; this.sitAt = performance.now(); this.me.crouch = false;
-      this.net.send({ t: 'interact', kind: 'ritual', id: 0, phase: 'start' });
-      this.hints.trigger('spell');
-      return;
-    }
     this.holding = { kind: f.kind, id: f.id, start: performance.now() };
     this.net.send({ t: 'interact', kind: f.kind, id: f.id, phase: 'start' });
-  }
-  standUp() {
-    if (!this.me.sit) return;
-    this.me.sit = false; this.sitAt = performance.now();
-    this.net.send({ t: 'interact', kind: 'ritual', phase: 'stop' });
   }
   releaseHold() {
     if (!this.holding) return;
@@ -509,7 +483,10 @@ export class Game {
   // 시선이 닿는 땅 위의 점(최대 거리)
   aimPoint(maxDist) {
     const ray = new THREE.Raycaster();
-    ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    // 3인칭에서도 내 눈에서 보는 방향으로 겨눈다
+    const me = this.me, cp = Math.cos(me.pitch);
+    if (this.viewK > 0.05) ray.set(new THREE.Vector3(me.x, C.EYE_HEIGHT - (C.EYE_HEIGHT - C.EYE_HEIGHT_CROUCH) * (me.eyeK || 0) + me.z, me.y), new THREE.Vector3(-Math.sin(me.yaw) * cp, Math.sin(me.pitch), -Math.cos(me.yaw) * cp));
+    else ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
     const hit = new THREE.Vector3();
     if (ray.ray.intersectPlane(this.groundPlane, hit)) {
       const d = Math.hypot(hit.x - this.me.x, hit.z - this.me.y);
@@ -525,7 +502,6 @@ export class Game {
     if (me.role !== 'ghost' || this.introActive || this.over || this.death || (this.wakeLeft > 0)) return;
     const n = performance.now();
     if (n < (me.grabReadyAt || 0) || n < (me.stunUntil || 0)) return;
-    if (this.snap && this.snap.tg) { ui.toast(t('tg_noGrab'), { dur: 1.5 }); return; }
     me.grabReadyAt = n + C.GRAB_CD_S * 1000; // 서버 답(헛손질이면 더 길게)이 오기 전까지
     this.lungeAt = n;
     this.net.send({ t: 'grab', yaw: +me.yaw.toFixed(3) });
@@ -600,12 +576,6 @@ export class Game {
     this.me.hidden = me.hid !== undefined ? me.hid : null;
     if (wasHidden !== null && this.me.hidden === null) document.body.classList.remove('hiding');
     if (this.me.hidden !== null) document.body.classList.add('hiding');
-    this.night.onSnap(s);
-    this.me.mul = me.mul; this.me.fresh = !!me.fresh; this.me.heavy = !!me.heavy; this.me.jobCd = me.job || 0;
-    // 앉았는지는 서버가 정한다. 방금 앉거나 일어난 직후에는 서버 답을 기다린다
-    if (performance.now() - (this.sitAt || 0) > 400) this.me.sit = !!me.spell;
-    this.spell.update(me, !!this.death || this.over || this.introActive);
-    if (me.jail && me.jail.id !== undefined && !this.death) this.hints.trigger('jailQuiz');
     if (me.act) ui.setProgress(me.act.p); else ui.setProgress(null);
     if (!me.act && this.holding && performance.now() - this.holding.start > 400) this.holding = null;
     ui.setTools(s.tools, this.me.id);
@@ -652,7 +622,7 @@ export class Game {
       case 'sound':
         if (m.x === undefined) this.audio.playSound(m.name, null, m.gain);
         else this.audio.playSound(m.name, { x: m.x, y: 1.1, z: m.y }, m.gain);
-        if (m.name === 'roar' && m.x === undefined && !(this.tigerWarnAt && performance.now() - this.tigerWarnAt < 600)) ui.toast(t('roar'), { dur: 3 });
+        if (m.name === 'roar') ui.toast(t('roar'), { dur: 3 });
         break;
       case 'ghostsWake':
         this.audio.playSound('wake', null, 0.8);
@@ -668,7 +638,7 @@ export class Game {
         } else if (m.by === this.me.id) {
           ui.toast(t('caughtBy_me', { name: name(m.id) }), { warn: true, dur: 3 });
         } else {
-          ui.toast(t(m.how === 'tiger' ? 'tiger_took' : 'lampOutName', { name: name(m.id) }), { dur: 3.5 });
+          ui.toast(t('lampOutName', { name: name(m.id) }), { dur: 3.5 });
           ui.dim(0.45, 600);
         }
         if (m.id !== this.me.id) this.audio.playSound('lampOff', null, 0.8);
@@ -697,33 +667,6 @@ export class Game {
         else if (H) ui.toast(t('unmaskedQuiet', { name: name(m.as) }), { dur: 3 });
         break;
       }
-      case 'tiger':
-        if (m.st === 'warn') {
-          this.tigerWarnAt = performance.now();
-          ui.toast(t('tiger_warn'), { warn: true, dur: 4 }); ui.dim(0.35, 700);
-          this.hints.trigger(H ? 'tiger' : 'tigerGhost');
-        } else if (m.st === 'charge') {
-          if (m.id === this.me.id) { ui.toast(t('tiger_chargeMe'), { warn: true, dur: 2.5 }); this.audio.playSound('chaseSting', null, 0.8); }
-        } else if (m.st === 'spare') ui.toast(t(m.id === this.me.id ? 'tiger_spareMe' : 'tiger_spare', { name: name(m.id) }), { warn: m.id === this.me.id, dur: 4 });
-        else if (m.st === 'hit') ui.toast(t(m.by === this.me.id ? 'tiger_hitMe' : 'tiger_hit', { name: name(m.by) }), { dur: 3 });
-        else if (m.st === 'gone') ui.toast(t('tiger_gone'), { dur: 3 });
-        break;
-      case 'job': {
-        const mine = m.by === this.me.id, key = 'job_' + m.job + '_';
-        if (mine || (m.ids && m.ids.includes(this.me.id)) || m.job === 'mudang' || m.job === 'deung') ui.toast(t(key + (mine ? 'me' : 'other'), { name: name(m.by), n: m.n ?? (m.ids ? m.ids.length : 0), s: m.dur || 0 }), { dur: 3 });
-        if (mine) this.audio.playSound('ui', null, 0.6);
-        break;
-      }
-      case 'spell':
-        if (!this.me.sit) ui.toast(t(m.ok ? 'spell_ok' : 'spell_no', { a: m.done, b: m.total }), { dur: 2.5 });
-        break;
-      case 'lastChance':
-        ui.toast(t(H ? 'lastChance' : 'lastChance_ghost', { n: m.dur }), { warn: H, dur: 5 });
-        break;
-      case 'escaped':
-        ui.toast(t(m.id === this.me.id ? 'escaped_me' : 'escaped', { name: name(m.id) }), { warn: m.id === this.me.id, dur: 3.5 });
-        if (m.id === this.me.id) { this.spectateIdx = -1; this.spectateId = null; }
-        break;
       case 'rescued':
         ui.toast(t('rescued', { name: name(m.id) }), { dur: 3 });
         if (m.id === this.me.id) { this.spectateIdx = -1; this.spectateId = null; }
@@ -789,8 +732,6 @@ export class Game {
         break;
       case 'actionDone':
       case 'actionFail':
-        if (m.kind === 'actionFail' && m.why === 'tiger') ui.toast(t('tg_noGrab'), { dur: 1.5 });
-        if (m.what === 'ritual') this.me.sit = false;
         this.holding = null;
         ui.setProgress(null);
         break;
@@ -839,7 +780,7 @@ export class Game {
 
   updateRoleHud() {
     const H = this.me.role === 'human';
-    ui.setRole(this.me.role, this.me.job);
+    ui.setRole(this.me.role);
     if (this.touchCtl) this.touchCtl.build();
     document.body.classList.toggle('role-ghost', !H);
     document.body.classList.toggle('role-human', H);
@@ -847,8 +788,90 @@ export class Game {
     ui.$('humanHud').classList.toggle('hidden', !H);
     ui.$('toolsBar').classList.toggle('hidden', false);
     ui.setHumanHud(H ? '1 ' + t('ping_here') + '  2 ' + t('ping_ghost') + '  3 ' + t('ping_tool') + '  4 ' + t('ping_run') + '  5 ' + t('ping_behind') : '');
-    this.lanternMesh.visible = H;
+    this.buildSelf();
   }
+
+  // ============================================================ 내 손과 내 몸, 시점 전환
+  buildSelf() {
+    const role = this.me.role, name = (this.roster.get(this.me.id) || {}).name || '';
+    if (this.selfRole === role) return;
+    this.selfRole = role;
+    if (this.hands) this.handsGroup.remove(this.hands.g);
+    if (this.selfBody) this.scene.remove(this.selfBody);
+    this.hands = new Hands(role, name);
+    this.handsGroup.add(this.hands.g);
+    this.handsGroup.visible = false;
+    this.selfBody = role === 'ghost' ? A.makeGhostModel() : A.makeHumanModel(name);
+    this.selfBody.visible = false;
+    this.scene.add(this.selfBody);
+  }
+  /** 1인칭과 3인칭 바꾸기(F5, 메뉴). 조준과 판정은 어느 쪽이든 같다 */
+  setView3(on) {
+    this.view3 = !!on;
+    localStorage.setItem('gmg_view3', on ? '1' : '0');
+    if (on && this.viewDist < 1.4) this.viewDist = 2.6;
+    const el = ui.$('viewToggle'); if (el) el.checked = this.view3;
+  }
+  onWheel(e) {
+    if (!this.active || this.over || this.disposed) return;
+    e.preventDefault();
+    const s = Math.sign(e.deltaY);
+    if (!this.view3) { if (s > 0) { this.viewDist = 1.8; this.setView3(true); } return; }
+    this.viewDist += s * 0.4;
+    if (this.viewDist < 1.4) { this.viewDist = 1.4; this.setView3(false); }
+    this.viewDist = Math.min(4.5, this.viewDist);
+  }
+  // 3인칭: 오른쪽 어깨 뒤로 물러난다. 벽이나 나무에 막히면 당겨진다
+  pullCamera(dt) {
+    const me = this.me, cam = this.camera;
+    const want = this.view3 && me.hidden === null && !this.death && !(me.jailed && this.spectateId) ? this.viewDist : 0;
+    this.viewK = lerp(this.viewK, want, 1 - Math.exp(-dt * 9));
+    if (this.viewK < 0.05) { this.viewK = want ? this.viewK : 0; return; }
+    const k = Math.min(1, this.viewK / 1.4), f = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion), sy = Math.sin(me.yaw), cy = Math.cos(me.yaw), side = 0.42 * k;
+    const ox = cam.position.x, oy = cam.position.y, oz = cam.position.z;
+    const tx = cy * side - f.x * this.viewK, ty = 0.16 * k - f.y * this.viewK, tz = -sy * side - f.z * this.viewK;
+    const N = Math.ceil(this.viewK / 0.12); let ok = 0;
+    for (let i = 1; i <= N; i++) {
+      const q = i / N, x = ox + tx * q, z = oz + tz * q, y = oy + ty * q;
+      if (y < 0.25) break;
+      const [rx, rz] = M.resolveMove(x, z, 0.14, this.col, false);
+      if (y < 2.6 && Math.hypot(rx - x, rz - z) > 0.015) break;
+      ok = q;
+    }
+    this.viewOk = Math.min(ok, lerp(this.viewOk ?? ok, ok, 1 - Math.exp(-dt * 6)));
+    cam.position.set(ox + tx * this.viewOk, oy + ty * this.viewOk, oz + tz * this.viewOk);
+  }
+  // 손과 몸의 자세. 등불 빛은 1인칭에서는 예전 그대로, 3인칭에서는 몸이 든 초롱 자리에서 나온다
+  updateSelf(now, dt) {
+    const me = this.me, H = me.role === 'human', t = now / 1000;
+    if (!this.hands) return;
+    const shown = !this.introActive && !this.outro && !(me.jailed && this.spectateId), far = this.viewK * (this.viewOk ?? 1) > 0.75;
+    const fading = this.death && H, free = me.hidden === null;
+    const b = this.selfBody, act = this.holding || me.act, carry = H && this.snap ? this.snap.tools.findIndex(q => q.s === 1 && q.by === me.id) : -1, key = carry >= 0 ? M.TOOLS[carry].key : null;
+    b.visible = shown && far && free && !this.death;
+    this.handsGroup.visible = shown && !far && free && !(H && me.jailed && !this.death) && !(this.over);
+    const moving = this.lastMoved > 0.0005, lit = this.lantern.intensity > 0.01;
+    if (this.handsGroup.visible) {
+      const lg = this.lungeAt ? (now - this.lungeAt) / 520 : 9;
+      this.hands.update(t, dt, { bob: me.bob, moving, run: me.run, yaw: me.yaw, pitch: me.pitch, aim: this.aiming, act: !!act && !this.aiming, carry: key, air: me.z > 0.03, power: clamp(this.lantern.intensity / A.COLORS.lanternPower, 0, 1),
+        lunge: lg < 1 ? (lg < 0.28 ? Math.sin(lg / 0.28 * Math.PI / 2) : 1 - (lg - 0.28) / 0.72) : 0, lowered: fading && (now - this.death.start) > 3600 });
+    }
+    if (b.visible) {
+      b.position.set(me.x, H ? me.z : me.z, me.y); b.rotation.y = me.yaw;
+      if (H) {
+        const u = b.userData;
+        u.lantern.visible = lit; u.dot.material.opacity = 0.55;
+        if (key !== this.bodyTool) { this.bodyTool = key; u.carry.clear(); if (key) { const m = A.makeToolModel(key); m.userData.glow.visible = false; m.scale.setScalar(0.6); u.carry.add(m); } }
+        A.animateHuman(b, t, dt, { v: Math.min(8, this.lastMoved / Math.max(dt, 1e-3)), run: me.run, crouch: me.crouch, pitch: me.pitch, carry: !!key, act: !!act || this.aiming, jailed: me.jailed, air: me.z, lit });
+        u.U.value.w = lit ? 0.12 : 0;
+        if (lit) { const p = new THREE.Vector3(0, -0.2, 0); u.lamp.localToWorld(p); this.camera.updateMatrixWorld(true); this.lantern.position.copy(this.camera.worldToLocal(p)); }
+      } else {
+        const u = b.userData; for (const m of u.mats) m.opacity = 0.62; u.faceMat.opacity = 1; A.animateGhost(b, t);
+        const sl = this.lungeAt ? (now - this.lungeAt) / 550 : 9; if (sl < 1) { const k = sl < 0.25 ? sl / 0.25 : 1 - (sl - 0.25) / 0.75; u.arms.forEach((a) => { a.rotation.x = 1.45 * k; }); }
+      }
+    }
+  }
+
 
   // ============================================================ 잡히는 장면(약 6.5초)
   // 0~0.7초 창귀 쪽으로 고개가 돌아간다 / ~2.4초 창귀가 천천히 미끄러져 온다
@@ -860,26 +883,16 @@ export class Game {
     const px = m.x ?? me.x, py = m.y ?? me.y;
     let gx, gy;
     const r = m.by && this.remotes.get(m.by);
-    const tg = m.how === 'tiger' && this.night.tigers.filter(q => q.on).sort((a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py))[0];
     if (r && r.known) { gx = r.x; gy = r.y; }
-    else if (tg) { gx = tg.x; gy = tg.y; }
     else { gx = px - Math.sin(me.yaw) * 3; gy = py - Math.cos(me.yaw) * 3; }
     // 너무 가까우면 2.6m 뒤로 물려서 다가오는 모습이 보이게
     let dx = gx - px, dy = gy - py, d = Math.hypot(dx, dy) || 1;
-    const tiger = m.how === 'tiger';
-    if (tiger) { const k = 5.2 / d; gx = px + dx * k; gy = py + dy * k; d = 5.2; dx = gx - px; dy = gy - py; }
-    else if (d < 2.6 || d > 4.5) { const dd = clamp(d, 2.6, 4.5); gx = px + dx / d * dd; gy = py + dy / d * dd; d = dd; }
+    if (d < 2.6 || d > 4.5) { const dd = clamp(d, 2.6, 4.5); gx = px + dx / d * dd; gy = py + dy / d * dd; d = dd; }
     const toGhostYaw = Math.atan2(-(gx - px), -(gy - py));
     if (!this.deathGhost) { this.deathGhost = A.makeGhostModel(); this.scene.add(this.deathGhost); }
-    this.deathGhost.visible = !tiger;
-    if (tiger) {
-      if (!this.deathTiger) { this.deathTiger = makeTiger(); this.scene.add(this.deathTiger); }
-      this.deathTiger.visible = true;
-    }
+    this.deathGhost.visible = true;
     this.deathShownAt = performance.now();
-    this.death = { start: performance.now(), px, py, gx, gy, yaw0: me.yaw, pitch0: me.pitch, yaw1: toGhostYaw, by: m.by, tiger, card: false, done: false };
-    this.spell.update({}, true);
-    me.sit = false;
+    this.death = { start: performance.now(), px, py, gx, gy, yaw0: me.yaw, pitch0: me.pitch, yaw1: toGhostYaw, by: m.by, card: false, done: false };
     // 화면을 가리는 것들을 치운다. 마지막 사람이 잡히면 판이 바로 끝나 스냅샷이 더 오지 않으므로
     // 숨기 상태(화면 위아래를 덮는 틈), 진행 막대, 큰 지도, 단서 창을 여기서 직접 끈다.
     me.hidden = null; me.hidePrev = null;
@@ -891,12 +904,11 @@ export class Game {
     document.body.classList.add('cinematic', 'dying');
     const el = ui.$('deathCard');
     el.querySelector('h2').textContent = t('death_title');
-    el.querySelector('p').textContent = t(tiger ? 'death_sub_tiger' : 'death_sub');
+    el.querySelector('p').textContent = t('death_sub');
     el.querySelector('.hint').textContent = t('death_hint');
     el.classList.remove('hidden', 'show');
     el.style.opacity = '0';
     this.audio.playSound('deathDrone', null, 0.8);
-    if (tiger) this.audio.playSound('growl', { x: gx, y: 1.2, z: gy }, 1.5);
   }
   // 창귀에게 쫓길 때의 피드백(사람만): 긴장 음악, 첫 접근 때 낮은 화음, 가까우면 속삭임,
   // 화면 가장자리에 창귀가 있는 쪽이 붉게 번지는 표시, 시야가 조금 좁아지고 흔들린다.
@@ -956,8 +968,7 @@ export class Game {
     const ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
     const el = ui.$('deathCard');
     const T_BLACK = 3.9, T_CARD = 4.6, T_DONE = 5.7, T_END = 6.5;
-    if (D.tiger && t < T_DONE) this.tigerDeath(D, t, now, ease);
-    else if (t < T_DONE) {
+    if (t < T_DONE) {
       const g = this.deathGhost, u = g.userData;
       // 창귀: 2.4초까지 1.85m 앞으로 미끄러져 오고, 그 뒤 조금씩 더 다가온다
       const k = ease((t - 0.3) / 2.1);
@@ -1000,41 +1011,17 @@ export class Game {
       D.done = true;
       if (D.fov0 !== undefined) { cam.fov = D.fov0; cam.updateProjectionMatrix(); }
       this.deathGhost.visible = false;
-      if (this.deathTiger) this.deathTiger.visible = false;
       this.audio.ghostVoice('__death', null, false);
       el.classList.remove('show');
     }
     if (t >= T_END) this.endDeath();
     return t < T_DONE; // true면 카메라를 이 장면이 잡고 있다
   }
-  // 산군에게 물려 가는 장면: 낮게 다가오다가 덮친다
-  tigerDeath(D, t, now, ease) {
-    const cam = this.camera, g = this.deathTiger;
-    const dx = D.gx - D.px, dy = D.gy - D.py, d = Math.hypot(dx, dy) || 1;
-    const leap = ease((t - 1.7) / 0.9);
-    const dist = d - 1.3 * ease(t / 1.7) - (d - 1.3 - 3.3) * leap;
-    g.position.set(D.px + dx / d * dist, 0, D.py + dy / d * dist);
-    g.rotation.y = Math.atan2(D.px - g.position.x, D.py - g.position.z) + Math.PI;
-    const dt = Math.min(0.05, (now - (D.last || now)) / 1000), moved = Math.abs((D.dist ?? dist) - dist);
-    D.last = now; D.dist = dist;
-    animateTiger(g, now / 1000, dt, moved, t > 1.4);
-    g.updateMatrixWorld(true);
-    const hp = g.userData.head.localToWorld(new THREE.Vector3(0, 0, -0.2));
-    const sink = ease((t - 1.9) / 1.2);
-    cam.position.set(D.px, C.EYE_HEIGHT - 0.2 * sink, D.py);
-    const vx = hp.x - cam.position.x, vy = hp.y - cam.position.y, vz = hp.z - cam.position.z, k = ease(t / 0.6);
-    if (D.fov0 === undefined) D.fov0 = cam.fov;
-    cam.fov = lerp(D.fov0, 50, leap); cam.updateProjectionMatrix();
-    cam.rotation.set(lerp(D.pitch0, Math.atan2(vy, Math.hypot(vx, vz)), k), angLerp(D.yaw0, Math.atan2(-vx, -vz), k), 0.09 * sink, 'YXZ');
-    if (t > 1.6 && !D.roared) { D.roared = true; this.audio.playSound('roar', null, 0.8); }
-    this.audio.setHeart(t < 3 ? 1 : 0);
-  }
   endDeath() {
     if (!this.death) return;
     if (this.death.fov0 !== undefined) { this.camera.fov = this.death.fov0; this.camera.updateProjectionMatrix(); }
     this.death = null;
     if (this.deathGhost) this.deathGhost.visible = false;
-    if (this.deathTiger) this.deathTiger.visible = false;
     this.audio.ghostVoice('__death', null, false);
     const el = ui.$('deathCard');
     el.classList.add('hidden'); el.classList.remove('show'); el.style.opacity = '0';
@@ -1082,7 +1069,6 @@ export class Game {
     const gd = ui.$('ghostDir'); if (gd) gd.style.opacity = '0';
     this.over = true;
     this.audio.stopGhostVoices();
-    this.spell.update({}, true); this.night.clear();
     ui.setFear(0);
     // 끝 장면: 내 자리에서 천천히 하늘로 올라가며 마을을 내려다본다
     const cx = this.camera.position.x, cz = this.camera.position.z;
@@ -1103,10 +1089,11 @@ export class Game {
     this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
     if (!this.over) this.updateLocal(dt, now);
     this.updateRemotes(now, dt);
-    this.night.update(now, dt);
     this.updateWorldFx(now, dt);
     this.updateStones(now, dt);
-    this.updateCamera(now);
+    this.frameNo = (this.frameNo || 0) + 1;
+    this.updateCamera(now, dt);
+    this.updateSelf(now, dt);
     this.updateAim();
     this.updateHud(now);
     this.minimap.update(now);
@@ -1151,9 +1138,7 @@ export class Game {
         me.z = 0; me.vz = 0;
       }
     }
-    // 앉아 있을 때 조이스틱을 밀면 일어난다
-    if (me.sit && this.joy && Math.hypot(this.joy.x, this.joy.z) > 0.3) this.standUp();
-    if (locked && me.hidden === null && !frozen && !me.sit) {
+    if (locked && me.hidden === null && !frozen) {
       if (this.keys.has('KeyW')) mz -= 1;
       if (this.keys.has('KeyS')) mz += 1;
       if (this.keys.has('KeyA')) mx -= 1;
@@ -1170,8 +1155,7 @@ export class Game {
     let speed = H ? (run ? C.SPEED_RUN : me.crouch ? C.SPEED_CROUCH : C.SPEED_WALK) : C.SPEED_GHOST;
     // 돌에 맞은 창귀: 잠깐 멈칫, 그 뒤 한동안 느리게
     if (!H && now < (me.stunUntil || 0)) speed = 0;
-    // 돌, 산군, 등지기 등불로 느려진 정도는 서버가 한 번에 알려 준다
-    else if (!H) speed *= me.mul ?? 1;
+    else if (!H && now < (me.slowUntil || 0)) speed *= C.STONE_SLOW_MUL;
     const len = Math.hypot(mx, mz);
     const moving = len > 0;
     this.lastMoved = 0;
@@ -1206,8 +1190,7 @@ export class Game {
     me.run = run && moving && this.lastMoved > speed * dt * 0.5;
     // 기력: 달리면 6초에 바닥, 쉬면 9초에 가득
     if (H) {
-      if (me.fresh) { me.stamina = 1; me.tired = false; }
-      else if (me.run) me.stamina = Math.max(0, me.stamina - dt / C.STAMINA_RUN_S);
+      if (me.run) me.stamina = Math.max(0, me.stamina - dt / C.STAMINA_RUN_S);
       else me.stamina = Math.min(1, me.stamina + dt / C.STAMINA_REGEN_S);
       if (me.stamina <= 0 && !me.tired) { me.tired = true; this.audio.playSound('pant', null, 0.6); this.hints.trigger('tired'); }
       if (me.tired && me.stamina >= C.STAMINA_RESUME) me.tired = false;
@@ -1223,7 +1206,7 @@ export class Game {
   findFocus() {
     const me = this.me, s = this.snap;
     let f = null;
-    if (!s || me.hidden !== null || this.over || me.sit) { this.focus = null; return; }
+    if (!s || me.hidden !== null || this.over) { this.focus = null; return; }
     const d = (x, y) => Math.hypot(x - me.x, y - me.y);
     if (me.role === 'ghost') {
       let best = C.SEARCH_RADIUS;
@@ -1247,7 +1230,7 @@ export class Game {
       (s.sab.wisp || []).forEach(([x, y, , i]) => { const dd = d(x, y); if (dd <= best) { best = dd; f = { kind: 'pickup', id: 100 + i }; } });
     }
     // 돌무더기: 돌이 다 차 있지 않을 때만
-    if (!f && s.pe && (me.stones ?? 0) < this.stoneMax && M.STONE_PILES) {
+    if (!f && s.pe && (me.stones ?? 0) < C.STONE_USES && M.STONE_PILES) {
       let best = C.STONE_PILE_RADIUS;
       for (const q of M.STONE_PILES) {
         const dd = d(q.x, q.y);
@@ -1284,6 +1267,7 @@ export class Game {
       r.obj.position.set(r.x, r.z, r.y);
       r.obj.rotation.y = r.yaw;
       // 발소리
+      r.speed = lerp(r.speed || 0, moved < 2 ? moved / Math.max(dt, 1e-3) : 0, 1 - Math.exp(-dt * 10));
       if (moved > 0 && moved < 2) {
         r.stepAcc = (r.stepAcc || 0) + moved;
         const stride = r.role === 'ghost' ? 1.9 : r.run ? 1.7 : 1.3;
@@ -1309,13 +1293,15 @@ export class Game {
         const show = !r.hidden && !r.away && this.spectateId !== r.id;
         r.obj.visible = show;
         if (!show) continue;
-        // 웅크린 사람은 낮게
-        r.obj.scale.y += ((r.crouch ? 0.68 : 1) - r.obj.scale.y) * Math.min(1, dt * 10);
         const dotRange = viewerGhost ? C.LANTERN_DOT_GHOST : C.LANTERN_DOT_HUMAN;
         const dotOn = !r.jailed;
         ud.dot.visible = dotOn && d < dotRange;
         ud.dot.material.opacity = clamp((dotRange - d) / 4, 0, 1) * 0.9;
         ud.lantern.visible = dotOn;
+        // 멀리 있는 사람은 움직임 계산을 반으로
+        r.animDt = (r.animDt || 0) + dt;
+        if (d < 30 || (this.frameNo + r.x * 7 | 0) % 2 === 0) { A.animateHuman(r.obj, now / 1000, r.animDt, { v: r.speed || 0, run: r.run, crouch: r.crouch, jailed: r.jailed, air: r.z || 0, lit: dotOn }); r.animDt = 0; }
+        r.label.position.y = 2.0 - 0.36 * ud.crouch - 0.5 * (r.jailed ? 1 : 0);
         // 이름은 사람끼리, 가까울 때만. 갇힌 사람 이름은 흐리게
         r.label.visible = !viewerGhost && d < 12;
         r.label.material.opacity = r.jailed ? 0.3 : clamp((12 - d) / 3, 0, 1);
@@ -1421,25 +1407,21 @@ export class Game {
       const dt2 = (now - this.death.start) / 1000;
       const fade = dt2 < 4.4 ? clamp(1 - (dt2 - 1.2) / 2.8, 0.22, 1) : 0;
       this.lantern.intensity = A.COLORS.lanternPower * fade * (0.75 + 0.25 * Math.sin(dt2 * TAU * 1.5));
-      this.lanternMesh.visible = fade > 0.05 && me.role === 'human';
     }
     // 창귀가 가까울수록: 심장 소리, 화면 가장자리가 어두워지고 붉어진다(서서히)
     let fear = 0;
     if (H && !me.jailed && !this.introActive && !this.over && !(this.wakeLeft > 0)) {
       const ng = this.nearestGhost;
-      fear = Math.max(clamp(1 - (ng - 3) / 15, 0, 1), this.night.press || 0);
+      fear = clamp(1 - (ng - 3) / 15, 0, 1);
     }
     this.fear = lerp(this.fear || 0, fear, 1 - Math.exp(-dt * 1.5));
     if (!this.death) this.audio.setHeart(this.fear);
     ui.setFear(this.fear);
     this.updateChase(now, fear);
     if (this.fear > 0.35) this.hints.trigger('ghostNear');
-    this.lanternMesh.visible = H && !me.jailed && me.hidden === null && !spect && !this.introActive && !this.outro;
     // 걸을 때 등불이 흔들림(2Hz 이하)
     const sway = Math.sin(me.bob * 0.9);
     this.lantern.position.set(0.28 + sway * 0.03, -0.3 + Math.abs(sway) * 0.02, -0.35);
-    this.lanternMesh.position.set(0.24 + sway * 0.008, -0.27 + Math.abs(sway) * 0.006, -0.55);
-    this.lanternMesh.rotation.z = sway * 0.08;
 
     // 풀벌레: 창귀가 25m 안이면 끊긴다
     if (H) {
@@ -1508,7 +1490,7 @@ export class Game {
     });
   }
 
-  updateCamera(now) {
+  updateCamera(now, dt) {
     const me = this.me;
     const cam = this.camera;
     if (this.death && !this.outroPending && this.updateDeath(now)) {
@@ -1561,9 +1543,7 @@ export class Game {
       const fr = me.role === 'human' && !me.jailed ? (this.fear || 0) : 0;
       const tt = now / 1000;
       const shake = fr * fr;
-      const qk = this.night.quake || 0; // 산군 발소리에 땅이 울린다
-      cam.position.set(x + Math.sin(tt * 0.9) * 0.012 * shake, eye + bob + (me.hidden === null ? me.z : 0) + Math.sin(tt * 0.7 + 1) * 0.01 * shake - Math.abs(Math.sin(tt * 38)) * 0.035 * qk - (this.sitK || 0) * 0.65, y);
-      this.sitK = (this.sitK || 0) + ((me.sit ? 1 : 0) - (this.sitK || 0)) * 0.12;
+      cam.position.set(x + Math.sin(tt * 0.9) * 0.012 * shake, eye + bob + (me.hidden === null ? me.z : 0) + Math.sin(tt * 0.7 + 1) * 0.01 * shake, y);
       const hs = this.hitShakeAt ? Math.max(0, 1 - (now - this.hitShakeAt) / 700) : 0;
       cam.rotation.set(me.pitch + Math.sin(tt * 0.83) * 0.006 * shake + Math.sin(tt * 47) * 0.03 * hs + 0.08 * hs, me.yaw + Math.sin(tt * 0.61 + 2) * 0.008 * shake + Math.sin(tt * 39 + 1) * 0.03 * hs, Math.sin(tt * 0.5) * 0.018 * shake + 0.06 * hs, 'YXZ');
       const lg = this.lungeAt ? (now - this.lungeAt) / 450 : 9;
@@ -1574,6 +1554,7 @@ export class Game {
         cam.position.x -= Math.sin(me.yaw) * 0.35 * k; cam.position.z -= Math.cos(me.yaw) * 0.35 * k; cam.position.y -= 0.15 * k;
       }
       if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); }
+      this.pullCamera(dt);
     }
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
@@ -1598,7 +1579,6 @@ export class Game {
       ui.$('crouchTag').textContent = me.crouch ? t('crouchOn') : '';
       const cd = Math.ceil(me.stoneCd || 0);
       ui.$('stoneTag').textContent = cd > 0 && me.stones > 0 ? t('stoneTagCd', { n: me.stones, cd }) : t('stoneTag', { n: me.stones ?? 0 });
-      ui.setJob(me.job, me.jobCd || 0, me.heavy, me.fresh);
     }
     // 감옥
     const jailHud = ui.$('jailHud');
@@ -1614,11 +1594,10 @@ export class Game {
       return;
     }
     if (me.hidden !== null) { ui.setPrompt(t('act_unhide')); return; }
-    if (me.sit) { ui.setPrompt(null); return; }
     const f = this.focus;
     if (!f) { ui.setPrompt(null); return; }
     if (f.kind === 'pileEmpty') { ui.setPrompt(t('pileEmpty', { s: Math.ceil(this.pileEmpty.get(f.id) || 0) })); return; }
-    const instant = f.kind === 'hide' || f.kind === 'clue' || f.kind === 'ritual';
+    const instant = f.kind === 'hide' || f.kind === 'clue';
     const toolKey = f.id >= 100 ? M.TOOLS[((f.id - 100) * 2 + 1) % M.TOOLS.length].key : f.kind === 'pickup' ? M.TOOLS[f.id].key : '';
     const txt = f.kind === 'pickup' ? t('act_pickup', { tool: t('tool_' + toolKey) }) : t('act_' + f.kind);
     const sfx = this.touch ? '_touch' : '';
@@ -1672,7 +1651,6 @@ export class Game {
     this.disposed = true;
     if (this.death) this.endDeath();
     if (this.touchCtl) this.touchCtl.dispose();
-    this.spell.dispose(); this.night.dispose();
     this.minimap.toggleBig(false);
     this.audio.stopGhostVoices();
     ui.setFear(0); ui.setWake(0); ui.setRole(null);
@@ -1681,6 +1659,7 @@ export class Game {
     document.removeEventListener('keyup', this._ku);
     document.removeEventListener('mousemove', this._mm);
     document.removeEventListener('mousedown', this._md);
+    this.canvas.removeEventListener('wheel', this._wh);
     if (this.fogFx) this.fogFx.dispose();
     document.removeEventListener('pointerlockchange', this._plc);
     window.removeEventListener('blur', this._blur);

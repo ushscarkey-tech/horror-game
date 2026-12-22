@@ -1,32 +1,31 @@
 // 그믐골 v2 서버: 방 관리, 20Hz 게임 루프. 본 서버(../server.js)가 mountV2로 /v2에 얹는다.
+// 규칙은 지금 게임과 똑같다: 규칙, 봇, 맵, 숫자는 모두 ../server/의 파일을 그대로 쓴다.
+// v2가 다른 것은 화면뿐이고, v2/public에는 바꾼 파일만 둔다(나머지는 ../public의 파일이 나간다).
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { CONFIG as C } from './server/config.js';
-import { Match } from './server/rules.js';
+import { CONFIG as C } from '../server/config.js';
+import { Match } from '../server/rules.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = __dirname;
+const BASE = path.join(__dirname, '..');
+const DIRS = [path.join(__dirname, 'public'), path.join(BASE, 'public'), path.join(BASE, 'server')];
 
 // 이 버전의 코드로 만든 짧은 값. 페이지를 연 뒤 서버가 바뀌었으면 새로고침하라고 알린다
 const SERVER_VER = (() => {
   const h = crypto.createHash('sha1');
-  for (const dir of ['server', 'public']) for (const f of fs.readdirSync(path.join(ROOT, dir)).sort()) if (/\.(js|html)$/.test(f)) h.update(f).update(fs.readFileSync(path.join(ROOT, dir, f)));
-  return h.update(fs.readFileSync(path.join(ROOT, 'server.js'))).digest('hex').slice(0, 10);
+  for (const dir of DIRS) for (const f of fs.readdirSync(dir).sort()) if (/\.(js|html)$/.test(f)) h.update(f).update(fs.readFileSync(path.join(dir, f)));
+  return h.update(fs.readFileSync(path.join(__dirname, 'server.js'))).digest('hex').slice(0, 10);
 })();
 
 // ------------------------------------------------------------------ HTTP (/v2 아래)
 const router = express.Router();
-const SHARED = new Set(['map.js', 'config.js', 'words.js']);
-router.get('/shared/:f', (req, res) => {
-  if (!SHARED.has(req.params.f)) return res.status(404).end();
-  res.type('application/javascript').sendFile(path.join(ROOT, 'server', req.params.f));
-});
 router.get('/api/version', (_req, res) => res.set('Cache-Control', 'no-store').json({ ver: SERVER_VER }));
-router.use(express.static(path.join(ROOT, 'public')));
+router.use(express.static(DIRS[0]));
+router.use(express.static(DIRS[1]));
 
 const wss = new WebSocketServer({ noServer: true });
 
@@ -77,7 +76,7 @@ class Room {
     return {
       t: 'room', code: this.code, host: this.hostId, state: this.state, settings: this.settings,
       players: [...this.players.values()].sort((a, b) => a.joinedAt - b.joinedAt)
-        .map(p => ({ id: p.id, name: p.name, lang: p.lang, connected: p.connected })),
+        .map(p => ({ id: p.id, name: p.name, connected: p.connected })),
       result: this.result,
     };
   }
@@ -99,7 +98,7 @@ class Room {
   }
   start() {
     const seed = this.settings.seed != null ? this.settings.seed : crypto.randomInt(1, 2 ** 31);
-    const players = [...this.players.values()].filter(p => p.connected).map(p => ({ id: p.id, name: p.name, lang: p.lang }));
+    const players = [...this.players.values()].filter(p => p.connected).map(p => ({ id: p.id, name: p.name }));
     this.match = new Match(this, players, { ...this.settings, seed }, {
       send: (id, m) => this.send(id, m),
       broadcast: (m, f) => this.broadcast(m, f),
@@ -198,7 +197,7 @@ function handle(ws, m) {
       if (room.state !== 'lobby') return sendWs(ws, { t: 'error', code: 'started' });
       if (room.players.size >= room.settings.maxPlayers) return sendWs(ws, { t: 'error', code: 'full', max: room.settings.maxPlayers });
     }
-    const p = { id: newId(), name, lang: m.lang === 'ko' ? 'ko' : 'ja', token: newToken(), ws: null, joinedAt: Date.now() + Math.random(), connected: true, discAt: null };
+    const p = { id: newId(), name, token: newToken(), ws: null, joinedAt: Date.now() + Math.random(), connected: true, discAt: null };
     room.players.set(p.id, p);
     tokens.set(p.token, { code: room.code, id: p.id });
     if (!room.hostId) room.hostId = p.id;
@@ -257,13 +256,6 @@ function handle(ws, m) {
     case 'tp': // 시험용 순간이동(GMG_TEST_TP=1일 때만)
       if (process.env.GMG_TEST_TP === '1' && room.match) { const q = room.match.ps.get(me.id); if (q) room.match.teleport(q, +m.x, +m.y); }
       return;
-    case 'word': if (room.match && room.state === 'play') room.match.onWord(me.id, m); return;
-    case 'lang': { // 화면 언어를 바꿈: 읽는 말이 달라진다
-      me.lang = m.lang === 'ko' ? 'ko' : 'ja';
-      const q = room.match && room.match.ps.get(me.id); if (q) q.lang = me.lang;
-      if (room.state === 'lobby') room.sendRoom();
-      return;
-    }
     case 'grab': if (room.match && room.state === 'play') room.match.onGrab(me.id, m); return;
     case 'throw': if (room.match && room.state === 'play') room.match.onThrow(me.id, m); return;
     case 'ready': if (room.match && room.state === 'play') room.match.onReady(me.id); return;

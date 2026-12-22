@@ -1,7 +1,7 @@
 // 접속 화면과 로비 뒤에서 마을 위를 천천히 도는 배경.
 import * as THREE from 'three';
 import { createWorld } from './world.js';
-import * as M from '/v2/shared/map.js';
+import * as M from '/shared/map.js';
 import { makeRenderer, View, getQuality } from './post.js';
 import { makeGhostModel, animateGhost } from './assets.js';
 
@@ -16,8 +16,8 @@ export class Backdrop {
     this.view = new View(this.renderer, this.scene, this.camera, this.quality);
     this.world = createWorld(this.scene, 20261031, { quality: this.quality });
     this.world.setDawn(0.05);
-    this.scene.fog.density = 0.022;
-    this.world.setAmbient('cinema', 1.35);
+    this.scene.fog.density = 0.011;
+    this.world.setAmbient('cinema', 2.1);
     // 당산나무 아래 서 있는 창귀
     this.ghost = makeGhostModel();
     this.ghost.position.set(52.2, 0, 72.4);
@@ -35,10 +35,11 @@ export class Backdrop {
     if (!this.running) return;
     requestAnimationFrame(this.loop);
     const t = (performance.now() - this.t0) / 1000;
-    const a = 1.2 + t * 0.018;
     if (!this.manual) {
-      this.camera.position.set(60 + Math.cos(a) * 34, 9 + Math.sin(t * 0.05) * 2, 74 + Math.sin(a) * 34);
-      this.camera.lookAt(58, 1.5, 72);
+      // 사람 키보다 조금 높은 곳에서 당산나무 마당을 천천히 돈다. 입력칸이 왼쪽이라 마을은 오른쪽에 둔다
+      const wide = window.innerWidth > 1000, w = Math.sin(t * 0.035) * 0.42, b = 1.35 + w;
+      this.camera.position.set(56 + Math.cos(b) * 23, 4.4 + Math.sin(t * 0.05) * 0.8, 70 + Math.sin(b) * 23);
+      this.camera.lookAt(54 - Math.sin(b) * (wide ? 6 : 0), 3.4, 70 + Math.cos(b) * (wide ? 6 : 0));
     }
     this.world.update(t, 1 / 60, this.camera);
     // 16초 주기: 4초 나타남, 8초 머무름, 4초 사라짐

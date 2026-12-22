@@ -11,7 +11,7 @@
     "load": "node test/load.js",
     "fuzz": "node test/fuzz.mjs",
     "host": "node test/host.mjs",
-    "v2": "node v2/test/rules.mjs"
+    "v2": "node v2/test/same.mjs"
   },
   "engines": {
     "node": ">=20"
