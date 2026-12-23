@@ -193,6 +193,7 @@ func _begin(m: Dictionary) -> void:
 	ability = str(m.get("ability", ""))
 	# 방에서 고른 맵 크기로 마을을 다시 세운다(같으면 그대로)
 	main.use_map(int(m.get("mapSize", 120)))
+	main.set_view_m(float(m.get("view", 60)))
 	sem = main.sem
 	var trees := Forest.generate(sem, int(m["seed"]))
 	main.world.set_forest(trees)
@@ -201,6 +202,7 @@ func _begin(m: Dictionary) -> void:
 	for p in m["players"]:
 		players[p["id"]] = p
 		if p["id"] == my_id:
+			main.player.set_look(str(p["name"]))
 			continue
 		var a := Avatar.new()
 		main.add_child(a)
@@ -297,6 +299,7 @@ func _snap(s: Dictionary) -> void:
 			avatars[e["id"]] = a
 		if a:
 			a.apply(e)
+			a.carrying = false
 			seen_dg[e["id"]] = true
 	# 둔갑이 끝난 가짜 동료는 치운다
 	for id in avatars.keys():
@@ -323,11 +326,15 @@ func _snap(s: Dictionary) -> void:
 				main.hud.set_tool_state(key, 0)
 			1:
 				if tl["by"] == my_id:
-					n.global_transform = main.player.carry_node.global_transform.scaled_local(Vector3.ONE * 0.5)
+					n.global_transform = main.player.carry_node.global_transform.scaled_local(Vector3.ONE * 0.6)
 					main.player.holding_t = 0.15
 				elif avatars.has(tl["by"]):
 					var a: Avatar = avatars[tl["by"]]
-					n.global_transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.6), a.global_position + Vector3(-0.3, 1.0, 0))
+					if a.rig:
+						a.carrying = true
+						n.global_transform = (a.global_transform * a.rig.carry).scaled_local(Vector3.ONE * 0.6)
+					else:
+						n.global_transform = Transform3D(Basis.from_scale(Vector3.ONE * 0.6), a.global_position + Vector3(-0.3, 1.0, 0))
 				main.hud.set_tool_state(key, 1)
 			2:
 				var ang := TAU * i / 5.0
@@ -729,6 +736,7 @@ func _interact(me: Dictionary) -> void:
 	if me.has("act"):
 		main.hud.progress.visible = true
 		main.hud.progress.value = float(me["act"]["p"])
+		main.player.act_t = 0.12
 	else:
 		main.hud.progress.visible = false
 	# 그 밖의 키
@@ -739,6 +747,7 @@ func _interact(me: Dictionary) -> void:
 	var eye: float = (C.EYE_HEIGHT_CROUCH if p.crouching else C.EYE_HEIGHT) + p.h
 	if Input.is_action_pressed("throw") and can_throw:
 		aiming = true
+		p.aim_t = 0.12
 		main.sab_fx.show_aim(StoneArc.launch(p.pos2.x, p.pos2.y, eye, p.yaw, p.pitch))
 	elif aiming:
 		aiming = false
@@ -746,6 +755,7 @@ func _interact(me: Dictionary) -> void:
 		if can_throw and float(me.get("stoneCd", 0)) <= 0.0:
 			var yw := wrapf(p.yaw, -PI, PI)
 			net.send({"t": "throw", "x": snappedf(p.pos2.x, 0.001), "y": snappedf(p.pos2.y, 0.001), "yaw": yw, "pitch": p.pitch, "eye": eye})
+			p.throw_now()
 			main.sab_fx.throw_stone(StoneArc.launch(snappedf(p.pos2.x, 0.001), snappedf(p.pos2.y, 0.001), eye, yw, p.pitch))
 		elif can_throw:
 			main.hud.show_msg(I18n.t("fail_cooldown"), 1.5)
@@ -950,10 +960,9 @@ func _apply_role_env() -> void:
 	env_saved = {"amb": env.ambient_light_energy, "sat": env.adjustment_saturation, "col": env.ambient_light_color, "exp": env.tonemap_exposure}
 	if role == "ghost":
 		# 창귀는 등불이 없어도 길을 찾을 수 있게 더 밝고 푸르게 본다
-		env.ambient_light_energy = 6.0
-		env.ambient_light_color = Color("#6a86b0")
-		env.adjustment_saturation = 0.35
-		env.tonemap_exposure = 1.9
+		env.ambient_light_energy *= 1.6
+		env.adjustment_saturation = 0.45
+		env.tonemap_exposure *= 1.15
 		main.player.lantern.visible = false
 
 func _restore_env() -> void:

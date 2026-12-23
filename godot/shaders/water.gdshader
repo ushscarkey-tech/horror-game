@@ -1,5 +1,8 @@
 shader_type spatial;
+render_mode ambient_light_disabled;
 #include "res://shaders/noise.gdshaderinc"
+// 비치는 하늘색(반사 그림 대신 간단히)
+uniform vec3 sky_color : source_color = vec3(0.13, 0.17, 0.25);
 uniform vec3 deep_color : source_color = vec3(0.02, 0.04, 0.05);
 varying vec3 wpos;
 void vertex() { wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -14,6 +17,8 @@ void fragment() {
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 	ALBEDO = deep_color;
 	METALLIC = 0.0;
-	ROUGHNESS = 0.04;
-	SPECULAR = 0.8;
+	float fres = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 3.0);
+	EMISSION = sky_color * (0.1 + fres * 0.75);
+	ROUGHNESS = 0.12;
+	SPECULAR = 0.5;
 }

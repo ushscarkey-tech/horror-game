@@ -54,7 +54,7 @@ func run() -> void:
 	# 안개
 	s.start_sab("fog")
 	await wait(3.0)
-	check(main.fog_amt > 0.9 and main.env.fog_density > 0.05, "안개: 안개가 짙어짐 (%.3f)" % main.env.fog_density)
+	check(main.fog_amt > 0.9 and main.fog_d > 0.05, "안개: 안개가 짙어짐 (%.3f)" % main.fog_d)
 	check(main.player.lantern_light.omni_range < 7.0, "안개: 등불이 줄어듦")
 	s.fog_until = s.now
 	await wait(3.0)

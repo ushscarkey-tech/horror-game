@@ -113,6 +113,7 @@ func _stones(_dt: float, p: Player, g: Ghost) -> void:
 	var eye: float = (C.EYE_HEIGHT_CROUCH if p.crouching else C.EYE_HEIGHT) + p.h
 	if Input.is_action_pressed("throw") and can:
 		aiming = true
+		p.aim_t = 0.12
 		main.sab_fx.show_aim(StoneArc.launch(p.pos2.x, p.pos2.y, eye, p.yaw, p.pitch))
 	elif aiming:
 		aiming = false
@@ -122,6 +123,7 @@ func _stones(_dt: float, p: Player, g: Ghost) -> void:
 		elif can:
 			stones -= 1
 			stone_ready = now + C.STONE_COOLDOWN_S
+			p.throw_now()
 			main.sab_fx.throw_stone(StoneArc.launch(p.pos2.x, p.pos2.y, eye, p.yaw, p.pitch), _stone_landed)
 	elif Input.is_action_just_pressed("throw") and stones <= 0:
 		main.hud.show_msg(I18n.t("fail_stone_none"), 1.5)

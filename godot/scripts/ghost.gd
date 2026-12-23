@@ -22,6 +22,7 @@ var rng := RandomNumberGenerator.new()
 var patrol_points: Array[Vector2] = []
 var model: Node3D
 var cloth_mat: ShaderMaterial
+var anim: GhostAnim
 var mist: GPUParticles3D
 var stun_until := -1.0     # 돌에 맞아 휘청(못 잡고 못 움직임)
 var slow_until := -1.0     # 그 뒤 느려짐
@@ -31,7 +32,7 @@ var lunge_t := 99.0        # 낚아채기 뒤 지난 시간
 var windup_t := -1.0       # 팔을 든 뒤 지난 시간(-1이면 안 듦)
 signal grab_windup
 var disguise_until := -1.0 # 둔갑(등불 든 마을 사람 모습) 끝나는 때
-var disguise_node: Node3D
+var disguise_node: HumanRig
 signal unmasked(why: String)
 
 func setup(c: MapCol, s: Dictionary, start: Vector2) -> void:
@@ -79,6 +80,7 @@ func _build_model() -> void:
 	add_child(model)
 	var gm := GhostModel.build(model)
 	cloth_mat = gm["cloth"]
+	anim = gm["root"]
 	# 검은 안개
 	mist = GPUParticles3D.new()
 	var pm := ParticleProcessMaterial.new()
@@ -261,9 +263,8 @@ func unmask(why: String) -> void:
 
 func _show_disguise(on: bool) -> void:
 	if on and disguise_node == null:
-		var av := Avatar.new()
-		disguise_node = av._human()
-		av.free()
+		disguise_node = HumanRig.new()
+		disguise_node.setup("")
 		disguise_node.position.y = -0.15
 		add_child(disguise_node)
 	if disguise_node:
@@ -299,6 +300,10 @@ func _follow(dt: float) -> void:
 
 func _animate(dt: float) -> void:
 	lunge_t += dt
+	if disguise_node and disguise_node.visible:
+		var v := pos2.distance_to(Vector2(position.x, position.z)) / maxf(dt, 0.001)
+		disguise_node.animate(t, dt, {"v": v if v < 12.0 else 0.0, "run": v > 5.2})
+		disguise_node.position.y = -(0.15 + sin(t * 1.4) * 0.08)
 	position = Vector3(pos2.x, 0.15 + sin(t * 1.4) * 0.08, pos2.y)
 	rotation.y = facing
 	if model:
@@ -309,10 +314,13 @@ func _animate(dt: float) -> void:
 			tilt = sin((ph - 5.5) / 1.5 * PI) * 0.08
 		model.rotation.z = tilt
 		model.rotation.x = sin(t * 0.7) * 0.02
+		anim.reach = 0.0
 		if windup_t >= 0.0:
+			anim.reach = 0.6 * clampf(windup_t / C.SOLO_GRAB_WINDUP_S, 0.0, 1.0)
 			model.rotation.x = -0.25 * clampf(windup_t / C.SOLO_GRAB_WINDUP_S, 0.0, 1.0)
 		elif lunge_t < 0.35:
 			model.rotation.x = 0.35 * (1.0 - lunge_t / 0.35)
+			anim.reach = 1.0 - lunge_t / 0.35
 
 ## 맞아서 느려진 중(이때 또 맞으면 효과 없음)
 func is_slowed() -> bool:

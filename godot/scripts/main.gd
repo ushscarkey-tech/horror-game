@@ -24,7 +24,9 @@ var piles: StonePiles
 var intro: Intro
 var fog_target := 0.0   # 그믐 안개(0~1)
 var fog_amt := 0.0
-var fog_base := 0.012
+var fog_base := 0.031  # 안개 짙기 = 1.87 / 가시거리(그 거리에서 3%만 보인다. 웹 v2와 같은 값)
+var fog_d := 0.0085    # 지금 짙기(천천히 따라간다)
+var haze := -1.0
 var quality := 1
 var fps_low_t := 0.0
 var fps_lbl: Label   # F3로 켜고 끄는 FPS 표시
@@ -62,6 +64,7 @@ func _ready() -> void:
 	_make_env()
 	world = WorldBuilder.new(self, data, quality)
 	world.build()
+	haze = -1.0
 	_place_fog_volume()
 	player = Player.new()
 	add_child(player)
@@ -90,9 +93,13 @@ func _ready() -> void:
 	hud = Hud.new()
 	hud.quality = quality
 	hud.practice_map = practice_size
+	hud.practice_view = practice_view
 	add_child(hud)
 	hud.practice_map_changed.connect(func(sz):
 		practice_size = sz
+		_save_settings())
+	hud.practice_view_changed.connect(func(v):
+		practice_view = v
 		_save_settings())
 	hud.solo_pressed.connect(start_solo)
 	hud.again_pressed.connect(func():
@@ -165,16 +172,16 @@ func _make_env() -> void:
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 3.2
-	env.ambient_light_sky_contribution = 0.6
+	env.ambient_light_energy = 1.27
+	env.ambient_light_sky_contribution = 1.0
 	env.ambient_light_color = Color("#3a4a6a")
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.55
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.5
 	env.glow_enabled = true
 	env.glow_intensity = 0.7
 	env.glow_bloom = 0.08
@@ -185,10 +192,12 @@ func _make_env() -> void:
 	env.ssao_intensity = 2.5
 	env.ssil_enabled = false
 	env.fog_enabled = true
-	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	env.fog_light_color = Color("#1a2230")
-	env.fog_density = 0.012
-	env.fog_sky_affect = 0.25
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 0.0
+	env.fog_depth_curve = 1.1
+	env.fog_light_color = Color("#1c2840")
+	env.fog_density = 0.97
+	env.fog_sky_affect = 0.0   # 하늘은 sky.gdshader가 안개빛을 섞는다
 	env.volumetric_fog_enabled = true
 	env.volumetric_fog_density = 0.018
 	env.volumetric_fog_albedo = Color("#8a96aa")
@@ -196,7 +205,7 @@ func _make_env() -> void:
 	env.volumetric_fog_emission_energy = 1.0
 	env.volumetric_fog_length = 80
 	env.volumetric_fog_detail_spread = 2.0
-	env.volumetric_fog_ambient_inject = 0.35
+	env.volumetric_fog_ambient_inject = 0.12
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 0.85
@@ -226,8 +235,8 @@ func _make_env() -> void:
 	fog_vol = fv
 	# 옅은 달빛(그믐이라 아주 약한 하늘빛)
 	moon = DirectionalLight3D.new()
-	moon.light_color = Color("#8fa6d8")
-	moon.light_energy = 0.35
+	moon.light_color = Color("#b8c8ff")
+	moon.light_energy = 0.76
 	moon.rotation = Vector3(deg_to_rad(-38), deg_to_rad(-140), 0)
 	moon.shadow_enabled = true
 	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -236,14 +245,28 @@ func _make_env() -> void:
 	moon.light_volumetric_fog_energy = 0.4
 	add_child(moon)
 
+## 화질을 바꾼 바로 다음 한 장은 하늘이 하얗게 번쩍인다(엔진이 하늘을 새로 굽는 동안). 세 장만 검게 덮는다
+func _cover_frames() -> void:
+	var cl := CanvasLayer.new()
+	cl.layer = 50
+	var r := ColorRect.new()
+	r.color = Color("#05070c")
+	r.set_anchors_preset(Control.PRESET_FULL_RECT)
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cl.add_child(r)
+	add_child(cl)
+	for i in 3:
+		await get_tree().process_frame
+	cl.queue_free()
+
 func _apply_quality() -> void:
 	# 0 낮음, 1 중간(기본), 2 높음
+	if is_inside_tree():
+		_cover_frames()
 	var vp := get_viewport()
 	env.ssao_enabled = quality >= 1
 	env.ssil_enabled = false
 	env.volumetric_fog_enabled = quality >= 1
-	fog_base = 0.012 if quality >= 1 else 0.02
-	env.fog_density = fog_base
 	env.glow_enabled = true
 	RenderingServer.environment_set_volumetric_fog_volume_size(64 if quality < 2 else 96, 64 if quality < 2 else 96)
 	moon.shadow_enabled = quality >= 1
@@ -262,6 +285,8 @@ func _apply_quality() -> void:
 	if world.grass_node:
 		world.grass_node.visible = quality >= 1
 		world.grass_node.visibility_range_end = 40.0 if quality >= 2 else 24.0
+	# 땅·벽 사진을 비스듬히 볼 때의 선명함. 픽셀 비용이 커서 화질에 따라 줄인다
+	vp.anisotropic_filtering_level = [Viewport.ANISOTROPY_DISABLED, Viewport.ANISOTROPY_2X, Viewport.ANISOTROPY_4X][quality]
 	vp.msaa_3d = Viewport.MSAA_2X if quality >= 2 else Viewport.MSAA_DISABLED
 	vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if quality < 2 else Viewport.SCREEN_SPACE_AA_DISABLED
 	# 화면이 아주 크면(맥 레티나, 4K) 3D 해상도를 약 1080p로 낮추고 FSR로 키운다
@@ -289,6 +314,7 @@ func _load_settings() -> void:
 		quality = cf.get_value("g", "quality2", 1)
 		I18n.lang = cf.get_value("g", "lang", "ko")
 		practice_size = int(cf.get_value("g", "practice_map", 120))
+		practice_view = int(cf.get_value("g", "practice_view", 60))
 		vol_master = float(cf.get_value("g", "vol_master", 0.8))
 		vol_amb = float(cf.get_value("g", "vol_amb", 0.7))
 		snd_out = str(cf.get_value("g", "out", "phones"))
@@ -301,6 +327,7 @@ func _save_settings() -> void:
 	cf.set_value("g", "quality2", quality)
 	cf.set_value("g", "lang", I18n.lang)
 	cf.set_value("g", "practice_map", practice_size)
+	cf.set_value("g", "practice_view", practice_view)
 	cf.set_value("g", "vol_master", vol_master)
 	cf.set_value("g", "vol_amb", vol_amb)
 	cf.set_value("g", "out", snd_out)
@@ -344,6 +371,7 @@ func start_solo() -> void:
 	hud.game_ui.visible = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	use_map(practice_size)
+	set_view_m(practice_view)
 	trees_default()
 	intro.play("human", _begin_solo)
 
@@ -571,7 +599,7 @@ func _play(dt: float) -> void:
 	for i in tools.size():
 		var t: Dictionary = tools[i]
 		if t["state"] == 1:
-			t["node"].global_transform = player.carry_node.global_transform.scaled_local(Vector3(0.5, 0.5, 0.5))
+			t["node"].global_transform = player.carry_node.global_transform.scaled_local(Vector3.ONE * 0.6)
 			player.holding_t = 0.15
 		elif t["state"] == 0:
 			var near: bool = player.pos2.distance_to(Vector2(t["pos"].x, t["pos"].z)) < C.TOOL_GLOW_DIST
@@ -585,17 +613,36 @@ func _play(dt: float) -> void:
 	hud.stamina.value = player.stamina
 	hud.stamina.modulate.a = 0.0 if player.stamina >= 0.999 else 1.0
 	# 새벽이 밝아온다
-	var dawn := clampf(1.0 - time_left / 60.0, 0.0, 1.0)
-	sky_mat.set_shader_parameter("dawn_amount", dawn)
+	# (하늘 값을 바꾸면 주변광을 다시 구우므로 조금씩 끊어서 바꾼다)
+	var dawn := snappedf(clampf(1.0 - time_left / 60.0, 0.0, 1.0), 0.02)
+	if sky_mat.get_shader_parameter("dawn_amount") != dawn:
+		sky_mat.set_shader_parameter("dawn_amount", dawn)
 	if time_left <= 0.0:
 		_end(false, I18n.t("lose_dawn"))
 
 ## 그믐 안개: 안개가 짙어지고 등불이 줄어든다(몇 초에 걸쳐)
+## 가시거리(m): 안개 짙기만 바뀐다. 규칙은 그대로
+func set_view_m(v: float) -> void:
+	fog_base = 1.87 / clampf(v, 20.0, 300.0)
+
 func _update_fog(dt: float) -> void:
 	fog_amt = move_toward(fog_amt, fog_target, dt / 2.5)
-	env.fog_density = fog_base + fog_amt * 0.07
-	env.fog_light_color = Color("#1a2230").lerp(Color("#30353d"), fog_amt)
-	env.volumetric_fog_density = 0.018 + fog_amt * 0.05
+	# 이야기, 제목 화면은 맑게. 그믐 안개는 방에서 고른 안개보다 늘 더 짙다
+	var clear := mode != "play" and mode != "net" and mode != "caught"
+	var want := 0.0085 if clear else lerpf(fog_base, maxf(0.05, fog_base + 0.022), fog_amt)
+	fog_d = lerpf(fog_d, want, 1.0 - exp(-dt * 2.0)) if absf(want - fog_d) > 0.0002 else want
+	env.fog_depth_end = 1.87 / fog_d * 1.08
+	env.volumetric_fog_density = clampf(fog_d * 0.4, 0.004, 0.03)
+	var hz := pow(clampf((fog_d - 0.0085) / 0.036, 0.0, 1.0), 0.7)
+	var horizon := Color("#1c2840").lerp(Color("#35404f"), hz * 0.6)
+	env.fog_light_color = horizon.lerp(Color("#30353d"), fog_amt)
+	if absf(hz - haze) > 0.02 or (hz != haze and fog_d == want):
+		haze = hz
+		sky_mat.set_shader_parameter("horizon", horizon)
+		sky_mat.set_shader_parameter("zenith", Color("#020309").lerp(horizon, hz * 0.55))
+		sky_mat.set_shader_parameter("haze", hz)
+		sky_mat.set_shader_parameter("star_amount", 1.0 - hz * 0.85)
+		world.set_haze(hz, horizon, 0.0 if clear else 1.87 / fog_d)
 	player.lantern_light.omni_range = lerpf(C.LANTERN_RADIUS, C.FOG_LANTERN_RADIUS + 1.5, fog_amt)
 	if fog_amt > 0.5 and hud.map_ui.visible and not player.ghost_mode:
 		hud.map_draw.queue_redraw()
@@ -700,6 +747,8 @@ func _interact(dt: float) -> void:
 		var pr := solo.hold_geumjul(dt, Input.is_action_pressed("interact"))
 		hud.progress.visible = pr > 0.0
 		hud.progress.value = pr
+		if pr > 0.0 and Input.is_action_pressed("interact"):
+			player.act_t = 0.12
 		return
 	if tgt == "ritual":
 		# 의식은 손을 떼면 천천히 줄어든다(원작 RITUAL_DECAY_PER_S)
@@ -709,6 +758,8 @@ func _interact(dt: float) -> void:
 			ritual = maxf(0.0, ritual - C.RITUAL_DECAY_PER_S * dt)
 		hud.progress.visible = ritual > 0.0
 		hud.progress.value = ritual / C.RITUAL_HOLD_S
+		if ritual > 0.0 and Input.is_action_pressed("interact"):
+			player.act_t = 0.12
 		if ritual >= C.RITUAL_HOLD_S:
 			_end(true, I18n.t("win"))
 		return
@@ -716,6 +767,7 @@ func _interact(dt: float) -> void:
 		hold_t += dt
 		hud.progress.visible = true
 		hud.progress.value = hold_t / need
+		player.act_t = 0.12
 		if hold_t >= need:
 			hold_t = 0.0
 			_complete(tgt)
@@ -883,6 +935,7 @@ func net_to_lobby() -> void:
 
 ## 혼자 연습판 맵 크기(처음 화면에서 고른 값, 설정 파일에 저장)
 var practice_size := 120
+var practice_view := 60   # 혼자 연습 가시거리(m)
 func practice_map_size() -> int:
 	return practice_size
 

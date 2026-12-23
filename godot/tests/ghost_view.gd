@@ -1,15 +1,13 @@
 extends SceneTree
 ## 개발용: 창귀 모델만 밝은 곳에서 여러 각도로 찍는다.
-## godot --path . -s res://tests/ghost_view.gd -- --out=/tmp/x [--nohair]
+## godot --path . -s res://tests/ghost_view.gd -- --out=/tmp/x
 func _init() -> void:
 	_run.call_deferred()
 
 func _run() -> void:
 	var out := "/tmp/ghost"
-	var nohair := false
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--out="): out = a.substr(6)
-		if a == "--nohair": nohair = true
 	var root := Node3D.new()
 	get_root().add_child(root)
 	var env := Environment.new()
@@ -17,7 +15,7 @@ func _run() -> void:
 	env.background_color = Color(0.25, 0.27, 0.3)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.5, 0.5, 0.55)
-	env.tonemap_mode = Environment.TONE_MAPPER_AGX
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	var we := WorldEnvironment.new()
 	we.environment = env
 	root.add_child(we)
@@ -27,11 +25,7 @@ func _run() -> void:
 	root.add_child(sun)
 	var holder := Node3D.new()
 	root.add_child(holder)
-	var gm := GhostModel.build(holder)
-	if nohair:
-		for c in gm["root"].get_children():
-			if c is MeshInstance3D and c.material_override and (c.material_override as ShaderMaterial).shader.resource_path.ends_with("hair.gdshader"):
-				c.visible = false
+	GhostModel.build(holder)
 	var cam := Camera3D.new()
 	cam.fov = 40
 	root.add_child(cam)

@@ -8,6 +8,7 @@ signal menu_pressed
 signal quality_changed(q: int)
 signal lang_changed
 signal practice_map_changed(size: int)
+signal practice_view_changed(view: int)
 
 var font_title: Font
 var root: Control
@@ -40,6 +41,7 @@ var btns := {}
 var setup_ui: SetupUI   # 언어·안내·소리 설정(처음 켤 때 자동으로 열림)
 var quality := 1
 var practice_map := 120
+var practice_view := 60
 
 const PAPER := Color("#e9dfc8")
 const BLOOD := Color("#8c1c13")
@@ -288,6 +290,11 @@ func _title_ui() -> void:
 		practice_map = sizes[(sizes.find(practice_map) + 1) % sizes.size()]
 		practice_map_changed.emit(practice_map)
 		refresh_text()))
+	v.add_child(_btn("pview", func():
+		var views := LobbyUI.VIEW_CHOICES
+		practice_view = views[(views.find(practice_view) + 1) % views.size()]
+		practice_view_changed.emit(practice_view)
+		refresh_text()))
 	v.add_child(_btn("multi", func(): multi_pressed.emit()))
 	v.add_child(_btn("graphics", func():
 		quality = (quality + 2) % 3
@@ -384,6 +391,7 @@ func refresh_text() -> void:
 	(pause_ui.find_child("Controls", true, false) as Label).text = I18n.t("controls")
 	btns["solo"].text = I18n.t("solo")
 	btns["multi"].text = I18n.t("multi")
+	btns["pview"].text = "%s: %s" % [I18n.t("practice_view"), I18n.t("view_%d" % practice_view)]
 	btns["pmap"].text = "%s: %s" % [I18n.t("practice_map"), I18n.t("map_%d" % practice_map)]
 	btns["graphics"].text = "%s: %s" % [I18n.t("graphics"), I18n.t("g%d" % quality)]
 	btns["settings"].text = I18n.t("settings")

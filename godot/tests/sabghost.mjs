@@ -1,7 +1,7 @@
 // 웹 창귀 흉내: 방에 들어가 가만히 있다가 /tmp/sab_cmd 에 적힌 능력을 쓴다
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
-const require = createRequire('/tmp/src/horror-game/package.json');
+const require = createRequire((process.argv[2] || '/home/user/horror-game') + '/package.json');
 const WebSocket = require('ws');
 let code = null;
 for (let i = 0; i < 300 && !code; i++) { try { code = fs.readFileSync('/tmp/room_code', 'utf8').trim(); } catch {} if (!code) await new Promise(r => setTimeout(r, 200)); }

@@ -64,13 +64,16 @@ function makeCode() {
 const newId = () => crypto.randomBytes(4).toString('hex');
 const newToken = () => crypto.randomBytes(16).toString('hex');
 
+// 가시거리(m): 안개 짙기만 바꾼다(규칙과 무관). 지금은 Godot판만 쓴다. 값은 v2와 같다
+const VIEW_CHOICES = [30, 45, 60, 100, 200], VIEW_DEFAULT = 60;
+
 class Room {
   constructor(code) {
     this.code = code;
     this.players = new Map(); // id -> {id,name,token,ws,joinedAt,connected,discAt}
     this.hostId = null;
     this.state = 'lobby'; // lobby | play | end
-    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S, mapSize: C.MAP_SIZE_DEFAULT };
+    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S, mapSize: C.MAP_SIZE_DEFAULT, view: VIEW_DEFAULT };
     this.match = null;
     this.emptySince = null;
     this.result = null;
@@ -94,6 +97,7 @@ class Room {
       result: this.result,
     };
   }
+  startFor(id) { return { ...this.match.startPayload(id), view: this.view }; }
   sendRoom() { this.broadcast(this.roomMsg()); }
   pickHost() {
     const list = [...this.players.values()].filter(p => p.connected).sort((a, b) => a.joinedAt - b.joinedAt);
@@ -118,9 +122,10 @@ class Room {
       broadcast: (m, f) => this.broadcast(m, f),
       connected: (id) => { const p = this.players.get(id); return !!(p && p.connected); },
     });
+    this.view = this.settings.view;
     this.state = 'play';
     this.result = null;
-    for (const p of this.players.values()) this.send(p.id, this.match.startPayload(p.id));
+    for (const p of this.players.values()) this.send(p.id, this.startFor(p.id));
     this.sendRoom();
   }
   onMatchEnd(winner, reason) {
@@ -149,7 +154,7 @@ function attach(ws, room, p) {
   room.sendRoom();
   if (room.match && room.state !== 'lobby') {
     room.match.markBack(p.id);
-    sendWs(ws, room.match.startPayload(p.id));
+    sendWs(ws, room.startFor(p.id));
     if (room.state === 'end' && room.result) sendWs(ws, { t: 'end', ...room.result });
   }
 }
@@ -239,6 +244,7 @@ function handle(ws, m) {
       if (Number.isInteger(mp) && mp >= 2 && mp <= C.MAX_PLAYERS_LIMIT) room.settings.maxPlayers = mp;
       if (typeof s.bots === 'boolean') room.settings.bots = s.bots;
       if (C.MAP_SIZE_CHOICES.includes(s.mapSize === 'auto' ? 'auto' : Number(s.mapSize))) room.settings.mapSize = s.mapSize === 'auto' ? 'auto' : Number(s.mapSize);
+      if (VIEW_CHOICES.includes(Number(s.view))) room.settings.view = Number(s.view);
       // 창귀 정하기: random(무작위) 또는 host(방장이 고름). 고른 사람 목록은 방에 있는 사람만, 최대 창귀 수 상한까지
       if (s.ghostPick === 'random' || s.ghostPick === 'host') room.settings.ghostPick = s.ghostPick;
       if (Array.isArray(s.ghostIds)) room.settings.ghostIds = [...new Set(s.ghostIds.map(String))].filter(id => room.players.has(id)).slice(0, C.GHOST_CHOICES.at(-1));

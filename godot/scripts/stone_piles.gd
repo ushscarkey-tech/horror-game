@@ -19,14 +19,10 @@ func build(list: Array) -> void:
 	_full.clear()
 	if list.is_empty():
 		return
-	var sph := SphereMesh.new()
-	sph.radius = 0.5
-	sph.height = 1.0
-	# 각진 돌: 면을 적게 나누고 표면을 조금 울퉁불퉁하게
-	sph.radial_segments = 7
-	sph.rings = 4
-	var mat_full := Mat.rock("pile_stone", Color("#a8a296"), 0.0, 0.09)
-	var mat_base := Mat.rock("pile_base", Color("#9a958a"), 0.0, 0.08)
+	# 사진으로 뜬 돌 모양(반지름 1). _xf의 크기는 지름이라 절반으로 쓴다
+	var sph := Kit.mesh("rock1")
+	var mat_full := Kit.photo("moss", Color("#d2ccc0"))
+	var mat_base := Kit.photo("moss", Color("#98948a"))
 	for i in list.size():
 		var q = list[i]
 		var p := Vector2(float(q["x"]), float(q["y"])) if q is Dictionary else Vector2(float(q[0]), float(q[1]))
@@ -57,7 +53,7 @@ func build(list: Array) -> void:
 		_full.append(mi)
 
 func _xf(r: RandomNumberGenerator, at: Vector3, s: float, sy: float) -> Transform3D:
-	var b := Basis(Vector3.UP, r.randf() * TAU).scaled(Vector3(s, s * sy, s * (0.8 + r.randf() * 0.4)))
+	var b := Basis(Vector3.UP, r.randf() * TAU).scaled(0.58 * Vector3(s, s * sy, s * (0.8 + r.randf() * 0.4)))
 	return Transform3D(b, at)
 
 func _multi(mesh: Mesh, mat: Material, xfs: Array) -> MultiMeshInstance3D:

@@ -27,6 +27,9 @@ var delay_opt: OptionButton
 var bots_chk: CheckBox
 var pick_opt: OptionButton
 var map_opt: OptionButton
+var view_opt: OptionButton
+## 가시거리(m): 서버 VIEW_CHOICES와 같다. 안개 짙기만 바뀐다
+const VIEW_CHOICES := [30, 45, 60, 100, 200]
 var max_opt: OptionButton
 const MAP_CHOICES := ["auto", 120, 170, 240, 290]
 const MAX_CHOICES := [4, 6, 8, 10, 13, 16, 20, 24, 30]
@@ -114,6 +117,9 @@ func build(f: Font, btn_factory: Callable) -> void:
 	host_box.add_child(_lbl("t_map", 18))
 	map_opt = _opt(_map_items())
 	host_box.add_child(map_opt)
+	host_box.add_child(_lbl("t_view", 18))
+	view_opt = _opt(_view_items())
+	host_box.add_child(view_opt)
 	host_box.add_child(_lbl("t_max", 18))
 	var mx: Array = []
 	for n in MAX_CHOICES:
@@ -206,6 +212,10 @@ func refresh_text() -> void:
 		var it := _map_items()
 		for i in it.size():
 			map_opt.set_item_text(i, it[i])
+	if view_opt:
+		var vi := _view_items()
+		for i in vi.size():
+			view_opt.set_item_text(i, vi[i])
 
 func show_connect() -> void:
 	connect_box.visible = true
@@ -281,6 +291,7 @@ func update_room(m: Dictionary, my_id: String) -> void:
 	max_opt.select(maxi(0, MAX_CHOICES.find(int(st.get("maxPlayers", 13)))))
 	map_opt.disabled = not is_host
 	max_opt.disabled = not is_host
+	view_opt.select(maxi(0, VIEW_CHOICES.find(int(st.get("view", 60)))))
 	bots_chk.button_pressed = bool(st["bots"])
 	_suppress = false
 
@@ -296,6 +307,7 @@ func _emit_settings() -> void:
 		"ghostPick": "host" if pick_opt.selected == 1 else "random",
 		"ghostIds": ghost_ids,
 		"mapSize": MAP_CHOICES[maxi(0, map_opt.selected)],
+		"view": VIEW_CHOICES[maxi(0, view_opt.selected)],
 		"maxPlayers": MAX_CHOICES[maxi(0, max_opt.selected)],
 	})
 
@@ -304,6 +316,12 @@ func _map_items() -> Array:
 	var out: Array = [I18n.t("map_auto") % auto_map_size(_n_players)]
 	for L in [120, 170, 240, 290]:
 		out.append(I18n.t("map_%d" % L))
+	return out
+
+func _view_items() -> Array:
+	var out := []
+	for v in VIEW_CHOICES:
+		out.append(I18n.t("view_%d" % v))
 	return out
 
 static func auto_map_size(n: int) -> int:
