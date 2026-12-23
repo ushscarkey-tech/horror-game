@@ -53,14 +53,14 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
       uZenith: { value: A.COLORS.zenith0.clone() },
       uHorizon: { value: A.COLORS.sky0.clone() },
       uDawn: { value: A.COLORS.dawn.clone() },
-      uDawnAmt: { value: 0 }, uTime: F.windTime, uMoon: { value: 0 },
+      uDawnAmt: { value: 0 }, uTime: F.windTime, uMoon: { value: 0 }, uHaze: { value: 0 },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uDawn; uniform float uDawnAmt, uTime, uMoon; varying vec3 vDir;
+    fragmentShader: `uniform vec3 uZenith; uniform vec3 uHorizon; uniform vec3 uDawn; uniform float uDawnAmt, uTime, uMoon, uHaze; varying vec3 vDir;
       float h2(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
       float fb(vec2 p){ return n2(p)*.5+n2(p*2.1+3.)*.27+n2(p*4.3+7.)*.15+n2(p*8.7)*.08; }
-      void main(){ float h = vDir.y; vec3 c = mix(uHorizon, uZenith, smoothstep(-0.02, 0.55, h));
+      void main(){ float h = vDir.y; vec3 c = mix(uHorizon, uZenith, smoothstep(-0.02 + uHaze * 0.2, 0.55 + uHaze * 0.25, h));
         float east = max(0.0, vDir.x) * 0.7 + 0.3;
         c += uDawn * uDawnAmt * pow(1.0 - clamp(abs(h), 0.0, 1.0), 7.0) * east;
         // 은하수: 비스듬한 띠
@@ -83,7 +83,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
     side: THREE.BackSide, depthWrite: false, fog: false,
   });
   const sky = new THREE.Mesh(new THREE.SphereGeometry(320, 32, 16), skyMat);
-  sky.renderOrder = -10;
+  sky.renderOrder = 50; // 가려지지 않은 곳만 칠하게 맨 나중에
   L('sky_dome');
   S.add(sky);
   // 별(달 없는 밤). 반짝임 없이 고정
@@ -128,10 +128,11 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
       uniforms: { uH: skyMat.uniforms.uHorizon, uK: { value: depth } }, side: THREE.DoubleSide, fog: false,
       vertexShader: 'varying float vH; void main(){ vH = position.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: `uniform vec3 uH; uniform float uK; varying float vH;
-        void main(){ gl_FragColor = vec4(uH * mix(0.9, uK, smoothstep(0.0, 44.0, vH)), 1.0);
+        void main(){ gl_FragColor = vec4(uH * mix(max(0.9, uK), uK, smoothstep(0.0, 44.0, vH)), 1.0);
           #include <colorspace_fragment>
         }`,
     }));
+    m.userData.k0 = depth;
     ridges.add(m);
     return m;
   };
@@ -139,6 +140,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   W.midRidge = mkRidge(235 + GROW * 0.75, 42 + GROW * 0.1, 19, 0.4, 9, 0.9);
   W.nearRidge = mkRidge(180 + GROW * 0.75, 25 + GROW * 0.08, 13, 0.2, 4, 1.8);
   L('mountain_ridges');
+  ridges.children.forEach((m, i) => { m.renderOrder = 47 - i; });
   S.add(ridges);
 
   // ---------------------------------------------------------------- 빛
@@ -172,7 +174,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
   const trees = makeTrees();
   W.treeCount = trees.length;
   L('ground');
-  S.add(makeGround(outSize, trees, high));
+  { const gm = makeGround(outSize, trees, high); gm.renderOrder = 40; S.add(gm); }
   // 개울
   const water = waterMaterial();
   L('stream_water');
@@ -572,23 +574,31 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
 
   // ---------------------------------------------------------------- 매 프레임
   const tmp = new THREE.Vector3();
+  // 안개 양: d는 지금 안개 짙기(FogExp2). 짙을수록 하늘과 산도 안개빛에 묻힌다
+  const HAZE = new THREE.Color(0x35404f);
+  W.haze = 0;
+  W.setHaze = (d) => {
+    W.haze = Math.pow(THREE.MathUtils.clamp((d - 0.0085) / 0.036, 0, 1), 0.7);
+    for (const r of ridges.children) r.material.uniforms.uK.value = r.userData.k0 + (1 - r.userData.k0) * Math.min(1, W.haze * 1.2);
+    skyMat.uniforms.uHaze.value = W.haze;
+  };
   W.setDawn = (frac) => {
     const k = Math.pow(frac, 1.6) * 0.8;
-    const hz = A.COLORS.sky0.clone().lerp(A.COLORS.sky1, k);
+    const hz = A.COLORS.sky0.clone().lerp(A.COLORS.sky1, k).lerp(HAZE, W.haze * 0.6 * (1 - k * 0.6));
     skyMat.uniforms.uHorizon.value.copy(hz);
-    skyMat.uniforms.uZenith.value.copy(A.COLORS.zenith0).lerp(A.COLORS.zenith1, k);
+    skyMat.uniforms.uZenith.value.copy(A.COLORS.zenith0).lerp(A.COLORS.zenith1, k).lerp(hz, W.haze * 0.55);
     skyMat.uniforms.uDawnAmt.value = Math.max(0, (frac - 0.55) / 0.45) * 0.9;
     S.fog.color.copy(hz);
     S.background.copy(hz);
     skyMat.uniforms.uMoon.value = Math.max(0, (frac - 0.5) / 0.5);
-    starMat.opacity = 0.9 * (1 - Math.max(0, (frac - 0.6) / 0.4) * 0.8);
+    starMat.opacity = 0.9 * (1 - W.haze * 0.85) * (1 - Math.max(0, (frac - 0.6) / 0.4) * 0.8);
     return k;
   };
   W.update = (t, dt, camera) => {
     sky.position.copy(camera.position);
     if (pooled && (lampPickAt < 0 || t - lampPickAt > 0.5)) { lampPickAt = t; pickLampLights(camera.position); }
     stars.position.copy(camera.position);
-    if (t - (W.cullAt || -9) > 0.3) { W.cullAt = t; F.cullFar(W.grass, camera.position); }
+    if (t - (W.cullAt || -9) > 0.3) { W.cullAt = t; F.cullFar(W.grass, camera.position); W.cull(camera.position); }
     F.windTime.value = t;
     for (const m of W.mists) {
       m.position.x += m.userData.vx * dt; m.position.z += m.userData.vz * dt;
@@ -597,7 +607,7 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
       // 가까이 가면 서서히 옅어진다: 안개 덩어리 안으로 들어가 갑자기 뿌옇게 되는 일이 없게
       const d = Math.hypot(m.position.x - camera.position.x, m.position.z - camera.position.z);
       const near = Math.min(1, Math.max(0, (d - 7) / 13));
-      m.material.opacity = m.userData.base * near * near * (3 - 2 * near);
+      m.material.opacity = m.userData.base * (1 + W.haze * 1.6) * near * near * (3 - 2 * near);
     }
     const p = W.wisps.pts.geometry.attributes.position, b = W.wisps.base;
     for (let i = 0; i < p.count; i++) {
@@ -610,6 +620,30 @@ export function createWorld(scene, seed, { quality = 'high' } = {}) {
       w.userData.shadow.position.x = Math.sin(ph) * w.userData.w * 0.38;
     }
     void tmp;
+  };
+  // 안개에 완전히 묻힌 것은 그리지 않는다. 잎은 멀수록 성기게(안개 속이라 티가 나지 않는다)
+  // visible은 게임이 쓰므로 여기서는 layers로 켜고 끈다. 달 그림자를 구울 때는 모두 켠다
+  const still = [];
+  const reg = (o) => {
+    if (o.isMesh && o !== sky && !o.material.isShaderMaterial && o.geometry) {
+      o.updateWorldMatrix(true, false);
+      let b;
+      if (o.isInstancedMesh) { if (!o.boundingSphere) o.computeBoundingSphere(); b = o.boundingSphere; } else { if (!o.geometry.boundingSphere) o.geometry.computeBoundingSphere(); b = o.geometry.boundingSphere; }
+      const c = b.center.clone().applyMatrix4(o.matrixWorld), rad = b.radius * o.matrixWorld.getMaxScaleOnAxis();
+      if (rad < 60) still.push({ o, x: c.x, z: c.z, rad, full: o.userData.castLeaf ? o.count : 0 });
+    }
+    for (const k of o.children) reg(k);
+  };
+  const moving = new Set([...W.toolObjs, ...W.wispObjs, ...W.geumjulObjs]);
+  for (const o of S.children) if (!moving.has(o) && !o.isLight && !o.isCamera) reg(o);
+  W.cull = (cam, all = false) => {
+    const vis = all ? 1e9 : (2.3 + 0.8 * (1 - W.haze)) / Math.max(0.004, S.fog.density) + 6;
+    for (const q of still) {
+      const d = Math.hypot(q.x - cam.x, q.z - cam.z) - q.rad;
+      q.o.layers.mask = d < vis ? 1 : 0;
+      if (q.full) q.o.count = all || d < 14 ? q.full : Math.ceil(q.full * (d < 32 ? 0.7 : 0.45));
+    }
+    if (all) W.cullAt = -9;
   };
   delete scene.add; // 원래 add로 되돌린다
   return W;

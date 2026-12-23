@@ -485,7 +485,7 @@ export function rockGeometry(seed, detail = 2, amp = 0.22) {
 
 // ---------------------------------------------------------------- 사람, 창귀
 // 사람 모델은 human.js
-export { makeHumanModel, animateHuman } from './human.js';
+export { makeHumanModel, animateHuman, humanLook } from './human.js';
 
 // 창귀: 소복, 늘어뜨린 긴 머리, 잿빛 얼굴. 가장자리가 희미하게 빛난다.
 function ghostMaterial() {

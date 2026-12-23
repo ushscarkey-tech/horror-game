@@ -78,11 +78,14 @@ function cardMaterial(pine) {
 
 // ---------------------------------------------------------------- 칸 나누기
 // 같은 모양을 칸(cell m)마다 따로 묶어 화면 밖 칸은 그리지 않게 한다. far를 주면 그보다 먼 칸도 끈다(update에서)
-export function chunked(geo, mat, items, matrixOf, { cell = 40, far = 0, color } = {}) {
+export function chunked(geo, mat, items, matrixOf, { cell = 40, far = 0, color, mix = false } = {}) {
   const buckets = new Map();
   for (const it of items) { const k = Math.floor(it.x / cell) + ',' + Math.floor(it.z / cell); if (!buckets.has(k)) buckets.set(k, []); buckets.get(k).push(it); }
   const grp = new THREE.Group(), m = new THREE.Matrix4(), c = new THREE.Color();
+  const mr = M.mulberry32(items.length + 3);
   for (const list of buckets.values()) {
+    // 멀리서는 앞쪽 일부만 그리므로 고르게 섞어 둔다
+    if (mix) for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(mr() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
     const im = new THREE.InstancedMesh(geo, mat, list.length);
     let x = 0, z = 0;
     list.forEach((it, i) => { matrixOf(it, m); im.setMatrixAt(i, m); if (color) { color(it, c); im.setColorAt(i, c); } x += it.x; z += it.z; });
@@ -100,7 +103,7 @@ export function cullFar(grp, cam) {
 
 const Z = new THREE.Vector3(0, 0, 1);
 // 덩어리들(타원체: 중심 x,y,z, 반지름 sx,sy,sz, 색) 겉에 잎 카드를 흩뿌린다
-export function leafCards(lumps, { perArea = 2.2, size = 0.55, seed = 1, max = 110, cell = 40, round = false } = {}) {
+export function leafCards(lumps, { perArea = 2.2, size = 0.55, seed = 1, max = 110, cell = 26, round = false } = {}) {
   const r = M.mulberry32(seed), items = [];
   for (const L of lumps) {
     const area = 4 * Math.PI * (L.sx * L.sy + L.sx * L.sz + L.sy * L.sz) / 3;
@@ -117,7 +120,7 @@ export function leafCards(lumps, { perArea = 2.2, size = 0.55, seed = 1, max = 1
     n.set(it.nx + (it.t - 0.5) * 0.7, it.ny + 0.25, it.nz).normalize();
     q.setFromUnitVectors(Z, n).multiply(q2.setFromAxisAngle(Z, it.spin));
     m.compose(p.set(it.x, it.y, it.z), q, s.setScalar(it.s));
-  }, { cell, color: (it, c) => { const k = (0.42 + it.t * 0.4) * (0.7 + 0.3 * Math.max(0, it.low)); c.setRGB(k * (0.8 + it.t * 0.2), k, k * 0.9); } });
+  }, { cell, mix: true, color: (it, c) => { const k = (0.42 + it.t * 0.4) * (0.7 + 0.3 * Math.max(0, it.low)); c.setRGB(k * (0.8 + it.t * 0.2), k, k * 0.9); } });
   g.children.forEach(o => { o.userData.castLeaf = true; });
   return g;
 }
@@ -137,7 +140,7 @@ export function pineSprays(clumps, { per = 12, seed = 1 } = {}) {
     N.crossVectors(X, Y); if (N.y < 0) { X.negate(); N.negate(); }
     R.makeBasis(X, Y, N);
     m.copy(R).scale(S.setScalar(it.s)).setPosition(it.x, it.y, it.z);
-  }, { color: (it, c) => { const k = 0.62 + it.t * 0.5; c.setRGB(k * 0.88, k, k * 0.92); } });
+  }, { mix: true, color: (it, c) => { const k = 0.62 + it.t * 0.5; c.setRGB(k * 0.88, k, k * 0.92); } });
   g.children.forEach(o => { o.userData.castLeaf = true; });
   return g;
 }

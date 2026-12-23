@@ -12,8 +12,37 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=East+Sea+Dokdo&family=Yuji+Syuku&family=Nanum+Myeongjo:wght@400;700&family=Shippori+Mincho:wght@500;700&display=swap" rel="stylesheet">
 <script type="importmap">
-{ "imports": { "three": "/vendor/three/three.module.js", "three/addons/": "/vendor/three-addons/" } }
+{ "imports": { "three": "/v2/three/three.module.min.js", "three/addons/": "/v2/three-addons/" } }
 </script>
+<link rel="modulepreload" href="/v2/three/three.module.min.js">
+<link rel="modulepreload" href="/shared/map.js">
+<link rel="modulepreload" href="/shared/config.js">
+<link rel="modulepreload" href="/v2/main.js">
+<link rel="modulepreload" href="/v2/net.js">
+<link rel="modulepreload" href="/v2/audio.js">
+<link rel="modulepreload" href="/v2/game.js">
+<link rel="modulepreload" href="/v2/story.js">
+<link rel="modulepreload" href="/v2/backdrop.js">
+<link rel="modulepreload" href="/v2/post.js">
+<link rel="modulepreload" href="/v2/help.js">
+<link rel="modulepreload" href="/v2/ash.js">
+<link rel="modulepreload" href="/v2/ui.js">
+<link rel="modulepreload" href="/v2/i18n.js">
+<link rel="modulepreload" href="/v2/assets.js">
+<link rel="modulepreload" href="/v2/world.js">
+<link rel="modulepreload" href="/v2/textures.js">
+<link rel="modulepreload" href="/v2/foliage.js">
+<link rel="modulepreload" href="/v2/terrain.js">
+<link rel="modulepreload" href="/v2/photo.js">
+<link rel="modulepreload" href="/v2/rocks.js">
+<link rel="modulepreload" href="/v2/human.js">
+<link rel="modulepreload" href="/v2/hands.js">
+<link rel="modulepreload" href="/v2/cinema.js">
+<link rel="modulepreload" href="/v2/minimap.js">
+<link rel="modulepreload" href="/v2/fogfx.js">
+<link rel="modulepreload" href="/v2/touch.js">
+<link rel="modulepreload" href="/v2/atmos.js">
+<link rel="modulepreload" href="/v2/jangseung.js">
 <style>
   :root {
     --ink: #050507;
@@ -557,6 +586,8 @@
       </select>
       <span data-i18n="mapSize"></span>
       <select id="setMapSize"></select>
+      <span id="viewDistLabel"></span>
+      <select id="setView"></select>
       <span data-i18n="ghostDelay"></span>
       <select id="setDelay"></select>
       <span data-i18n="maxPlayers"></span>

@@ -39,7 +39,13 @@ a.tell({ t: 'create', name: 'さくら' });
 const room = await a.wait(m => m.room || m.code), code = room.code || room.room.code;
 b.tell({ t: 'join', code, name: '민준' });
 await b.wait(m => m.room || m.code);
+// 가시거리(안개 양): 정해 둔 값만 받고, 모두에게 같은 값이 간다
+a.tell({ t: 'settings', settings: { view: 30 } });
+a.tell({ t: 'settings', settings: { view: 9999 } });
+b.tell({ t: 'settings', settings: { view: 200 } });
+await new Promise(r => setTimeout(r, 200));
 a.tell({ t: 'start' });
+for (const s of [a, b]) assert.equal((await s.wait(m => m.t === 'start')).view, 30);
 await Promise.all([a, b].map(async (s) => { assert.ok((await s.wait(m => m.t === 'start')).players.length >= 2); await s.wait(m => m.t === 'snap'); }));
 console.log(`v2 확인 통과: 모듈 ${seen.size}개, 방 ${code}`);
 process.exit(0);

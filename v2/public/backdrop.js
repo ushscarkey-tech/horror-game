@@ -16,7 +16,7 @@ export class Backdrop {
     this.view = new View(this.renderer, this.scene, this.camera, this.quality);
     this.world = createWorld(this.scene, 20261031, { quality: this.quality });
     this.world.setDawn(0.05);
-    this.scene.fog.density = 0.011;
+    this.scene.fog.density = 0.017; this.world.setHaze(0.017); this.world.setDawn(0.05);
     this.world.setAmbient('cinema', 2.1);
     // 당산나무 아래 서 있는 창귀
     this.ghost = makeGhostModel();
@@ -27,7 +27,8 @@ export class Backdrop {
     this.spotI = -1;
     this.scene.add(this.ghost);
     this.t0 = performance.now();
-    this.running = true;
+    this.running = true; this.ready = false;
+    this.view.warm().catch(() => {}).then(() => { this.ready = true; });
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
   }
@@ -52,7 +53,9 @@ export class Backdrop {
     const want = Math.atan2(this.camera.position.x - this.ghost.position.x, this.camera.position.z - this.ghost.position.z) + Math.PI;
     this.ghost.rotation.y += (want - this.ghost.rotation.y) * 0.002;
     animateGhost(this.ghost, t);
-    this.view.render();
+    const now = performance.now();
+    this.view.adapt((now - (this.last || now)) / 1000, now); this.last = now;
+    if (this.ready) this.view.render();
   }
   dispose() {
     this.running = false;

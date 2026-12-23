@@ -26,7 +26,7 @@ function file(name, ext, srgb) {
     settle();
   }, undefined, settle);
   e.tex.wrapS = e.tex.wrapT = THREE.RepeatWrapping;
-  e.tex.anisotropy = 8;
+  e.tex.anisotropy = 4;
   if (srgb) e.tex.colorSpace = THREE.SRGBColorSpace;
   base.set(key, e);
   return e;

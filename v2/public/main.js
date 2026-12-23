@@ -264,6 +264,21 @@ function fillDelay() {
 }
 fillDelay();
 onLang(fillDelay);
+// 가시거리: 짧을수록 안개가 자욱하다(server.js VIEW_CHOICES)
+const viewSel = $('setView');
+const VIEW_TEXT = {
+  ja: { label: '見通し（霧）', 30: '30m（濃霧）', 45: '45m（濃い霧）', 60: '60m（標準）', 100: '100m（薄い霧）', 200: '200m（晴れ）' },
+  ko: { label: '가시거리(안개)', 30: '30m (아주 자욱함)', 45: '45m (자욱함)', 60: '60m (보통)', 100: '100m (옅음)', 200: '200m (맑음)' },
+};
+function fillView() {
+  const T = VIEW_TEXT[getLang()] || VIEW_TEXT.ko, cur = viewSel.value;
+  $('viewDistLabel').textContent = T.label;
+  viewSel.innerHTML = '';
+  for (const v of [30, 45, 60, 100, 200]) { const o = document.createElement('option'); o.value = v; o.textContent = T[v]; viewSel.appendChild(o); }
+  viewSel.value = cur || '60';
+}
+fillView();
+onLang(fillView);
 const maxSel = $('setMax');
 function fillMax() {
   maxSel.innerHTML = '';
@@ -311,6 +326,7 @@ function renderLobby() {
   if (![...maxSel.options].some(o => +o.value === maxP)) { const o = document.createElement('option'); o.value = maxP; o.textContent = t('personUnit', { n: maxP }); maxSel.appendChild(o); }
   maxSel.value = String(maxP);
   delaySel.value = String(room.settings.ghostDelay || C.GHOST_DELAY_S);
+  viewSel.value = String(room.settings.view || 60);
   setVar('delay', room.settings.ghostDelay || C.GHOST_DELAY_S);
   const ul = $('plist');
   ul.innerHTML = '';
@@ -350,7 +366,7 @@ function renderLobby() {
   $('setBots').checked = !!room.settings.bots;
   fillMapSize();
   mapSel.value = String(room.settings.mapSize || 'auto');
-  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay', 'setPick', 'setMapSize']) $(id).disabled = !isHost;
+  for (const id of ['setDuration', 'setGhosts', 'setBots', 'setMax', 'setDelay', 'setPick', 'setMapSize', 'setView']) $(id).disabled = !isHost;
   $('setGhosts').disabled = !isHost || pickMode;
   const n = room.players.filter(p => p.connected).length;
   $('startBtn').disabled = !isHost || n < (room.settings.bots ? 1 : C.MIN_PLAYERS);
@@ -359,7 +375,7 @@ function renderLobby() {
 }
 const sendSettings = () => net.send({
   t: 'settings',
-  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, ghostPick: $('setPick').value, ghostIds: (room && room.settings.ghostIds) || [], bots: $('setBots').checked, mapSize: mapSel.value === 'auto' ? 'auto' : +mapSel.value, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
+  settings: { duration: +durSel.value, maxPlayers: +maxSel.value, ghostDelay: +delaySel.value, view: +viewSel.value, ghosts: $('setGhosts').value === 'auto' ? 'auto' : +$('setGhosts').value, ghostPick: $('setPick').value, ghostIds: (room && room.settings.ghostIds) || [], bots: $('setBots').checked, mapSize: mapSel.value === 'auto' ? 'auto' : +mapSel.value, seed: Number.isInteger(URL_SEED) && URL_SEED > 0 ? URL_SEED : null },
 });
 durSel.onchange = sendSettings;
 $('setGhosts').onchange = sendSettings;
@@ -368,6 +384,7 @@ $('setBots').onchange = sendSettings;
 maxSel.onchange = sendSettings;
 mapSel.onchange = sendSettings;
 delaySel.onchange = sendSettings;
+viewSel.onchange = sendSettings;
 $('startBtn').onclick = () => { audio.init(); if (URL_SEED) sendSettings(); net.send({ t: 'start' }); };
 $('lobbyLeave').onclick = () => net.send({ t: 'leave' });
 $('copyBtn').onclick = async () => {

@@ -10,6 +10,9 @@ import { WebSocketServer } from 'ws';
 import { CONFIG as C } from '../server/config.js';
 import { Match } from '../server/rules.js';
 
+// 가시거리(m): 안개 양만 바꾸는 화면 설정이다. 규칙(등불 점, 창귀가 드러나는 거리)은 그대로
+export const VIEW_CHOICES = [30, 45, 60, 100, 200], VIEW_DEFAULT = 60;
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BASE = path.join(__dirname, '..');
 const DIRS = [path.join(__dirname, 'public'), path.join(BASE, 'public'), path.join(BASE, 'server')];
@@ -24,6 +27,10 @@ const SERVER_VER = (() => {
 // ------------------------------------------------------------------ HTTP (/v2 아래)
 const router = express.Router();
 router.get('/api/version', (_req, res) => res.set('Cache-Control', 'no-store').json({ ver: SERVER_VER }));
+// 사진 질감은 거의 바뀌지 않으므로 한 주 동안 다시 묻지 않는다(바꾸면 파일 이름을 바꿀 것)
+router.use('/a', express.static(path.join(DIRS[0], 'a'), { maxAge: '7d' }));
+router.use('/three', express.static(path.join(BASE, 'node_modules/three/build'), { maxAge: '7d' }));
+router.use('/three-addons', express.static(path.join(BASE, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 router.use(express.static(DIRS[0]));
 router.use(express.static(DIRS[1]));
 
@@ -56,7 +63,7 @@ class Room {
     this.players = new Map(); // id -> {id,name,token,ws,joinedAt,connected,discAt}
     this.hostId = null;
     this.state = 'lobby'; // lobby | play | end
-    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S, mapSize: C.MAP_SIZE_DEFAULT };
+    this.settings = { duration: C.ROUND_SECONDS, ghosts: 'auto', ghostPick: 'random', ghostIds: [], bots: false, seed: null, maxPlayers: C.MAX_PLAYERS, ghostDelay: C.GHOST_DELAY_S, mapSize: C.MAP_SIZE_DEFAULT, view: VIEW_DEFAULT };
     this.match = null;
     this.emptySince = null;
     this.result = null;
@@ -104,11 +111,13 @@ class Room {
       broadcast: (m, f) => this.broadcast(m, f),
       connected: (id) => { const p = this.players.get(id); return !!(p && p.connected); },
     });
+    this.view = this.settings.view;
     this.state = 'play';
     this.result = null;
-    for (const p of this.players.values()) this.send(p.id, this.match.startPayload(p.id));
+    for (const p of this.players.values()) this.send(p.id, this.startFor(p.id));
     this.sendRoom();
   }
+  startFor(id) { return { ...this.match.startPayload(id), view: this.view }; }
   onMatchEnd(winner, reason) {
     this.state = 'end';
     this.result = this.match && this.match.endInfo ? this.match.endInfo : { winner, reason };
@@ -135,7 +144,7 @@ function attach(ws, room, p) {
   room.sendRoom();
   if (room.match && room.state !== 'lobby') {
     room.match.markBack(p.id);
-    sendWs(ws, room.match.startPayload(p.id));
+    sendWs(ws, room.startFor(p.id));
     if (room.state === 'end' && room.result) sendWs(ws, { t: 'end', ...room.result });
   }
 }
@@ -225,6 +234,7 @@ function handle(ws, m) {
       if (typeof s.bots === 'boolean') room.settings.bots = s.bots;
       if (C.MAP_SIZE_CHOICES.includes(s.mapSize === 'auto' ? 'auto' : Number(s.mapSize))) room.settings.mapSize = s.mapSize === 'auto' ? 'auto' : Number(s.mapSize);
       // 창귀 정하기: random(무작위) 또는 host(방장이 고름). 고른 사람 목록은 방에 있는 사람만, 최대 창귀 수 상한까지
+      if (VIEW_CHOICES.includes(Number(s.view))) room.settings.view = Number(s.view);
       if (s.ghostPick === 'random' || s.ghostPick === 'host') room.settings.ghostPick = s.ghostPick;
       if (Array.isArray(s.ghostIds)) room.settings.ghostIds = [...new Set(s.ghostIds.map(String))].filter(id => room.players.has(id)).slice(0, C.GHOST_CHOICES.at(-1));
       if (s.seed === null || (Number.isInteger(s.seed) && s.seed > 0)) room.settings.seed = s.seed;

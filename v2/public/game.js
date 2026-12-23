@@ -57,7 +57,6 @@ export class Game {
       setupMoonShadows(this.renderer, this.scene, this.world.moon);
       this.shadowBakeAt = performance.now() + 1500; // 물건이 다 놓인 뒤 한 번 더 굽는다
       photosReady.then(() => { if (!this.disposed) this.shadowBakeAt = Math.max(this.shadowBakeAt || 0, performance.now() + 300); }); // 잎 그림이 들어온 뒤 잎 그림자까지
-      this.perf = { n: 0, slow: 0, stage: 0 };
     }
     this.minimap = new Minimap(this);
     if (IS_TOUCH) this.touchCtl = new TouchControls(this);
@@ -66,8 +65,26 @@ export class Game {
     ui.buildTools();
     ui.menuControls(this.me.role);
     this.updateRoleHud();
+    this.warmUp();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
+  }
+
+  // 판에서 나올 수 있는 모든 것의 셰이더와 사진을 이야기 화면 동안 미리 준비한다
+  warmUp() {
+    const keep = new THREE.Group(); keep.visible = false;
+    for (let i = 0, kinds = new Set(); i < 60 && kinds.size < 3; i++) { const k = A.humanLook('w' + i).kind; if (!kinds.has(k)) { kinds.add(k); keep.add(A.makeHumanModel('w' + i)); } }
+    if (!this.deathGhost) { this.deathGhost = A.makeGhostModel(); this.deathGhost.visible = false; this.scene.add(this.deathGhost); }
+    for (const tl of M.TOOLS) keep.add(A.makeToolModel(tl.key));
+    keep.add(new THREE.Mesh(this.stoneGeo, this.stoneMat));
+    this.scene.add(keep);
+    this.ready = false;
+    this.view.warm().catch(() => {}).then(() => { this.ready = true; });
+    photosReady.then(() => {
+      const set = new Set();
+      this.scene.traverse(o => { for (const m of [].concat(o.material || [])) for (const k of ['map', 'normalMap', 'emissiveMap']) if (m[k]) set.add(m[k]); });
+      this.toUpload = [...set];
+    });
   }
 
   // ============================================================ 시작 정보
@@ -78,6 +95,8 @@ export class Game {
     this.duration = s.duration;
     this.elapsedAtStart = s.elapsed || 0;
     this.ghostDelay = s.ghostDelay || C.GHOST_DELAY_S;
+    // 가시거리(m) → 안개 짙기: 그 거리에서 3%만 남는다
+    this.fogBase = 1.87 / (s.view || 60);
     setVar('delay', this.ghostDelay);
     setVar('need', C.ritualNeed((s.players || []).filter(p => p.role === 'human').length));
     this.introLeft = s.intro || 0;
@@ -1084,7 +1103,7 @@ export class Game {
   loop() {
     if (this.disposed) return;
     requestAnimationFrame(this.loop);
-    const dt = Math.min(0.2, this.clock.getDelta());
+    const raw = this.clock.getDelta(), dt = Math.min(0.2, raw);
     const now = performance.now();
     this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
     if (!this.over) this.updateLocal(dt, now);
@@ -1097,29 +1116,12 @@ export class Game {
     this.updateAim();
     this.updateHud(now);
     this.minimap.update(now);
-    this.view.render();
-    if (this.shadowBakeAt && now > this.shadowBakeAt) { this.renderer.shadowMap.needsUpdate = true; this.shadowBakeAt = 0; }
-    if (this.perf) this.watchPerf(dt);
+    if (this.shadowBakeAt && now > this.shadowBakeAt && this.ready) { this.renderer.shadowMap.needsUpdate = true; this.shadowBakeAt = 0; this.world.cull(this.camera.position, true); }
+    if (this.ready) this.view.render();
+    // 사진을 한 장씩 그래픽 카드에 올려 둔다(처음 보일 때 멈추지 않게)
+    if (this.toUpload && this.toUpload.length) { const x = this.toUpload.pop(); if (x.image && (x.image.complete ?? true)) this.renderer.initTexture(x); }
+    this.view.adapt(raw, now);
     if (this.debug) this.drawDebug();
-  }
-
-  // 높음 품질에서 프레임이 계속 떨어지면(40fps 아래가 대부분) 무거운 것부터 하나씩 끈다:
-  // 1단계 달빛 그림자, 2단계 마무리 색 보정과 빛 번짐. 탭을 내렸다 온 순간처럼 튀는 프레임은 세지 않는다.
-  watchPerf(dt) {
-    const P = this.perf;
-    if (document.hidden || dt > 0.15) return;
-    P.n++; if (dt > 1 / 40) P.slow++;
-    if (P.n < 240) return;
-    const bad = P.slow / P.n > 0.6;
-    P.n = 0; P.slow = 0;
-    if (!bad || P.stage >= 2) return;
-    P.stage++;
-    if (P.stage === 1) {
-      this.world.moon.castShadow = false;
-      this.renderer.shadowMap.enabled = false;
-      this.scene.traverse(o => { if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.needsUpdate = true; }); });
-    } else { if (this.view.grade) this.view.grade.enabled = false; if (this.view.scatter) this.view.scatter.enabled = false; }
-    console.info('graphics: lowered to stage', P.stage);
   }
 
   updateLocal(dt, now) {
@@ -1370,14 +1372,15 @@ export class Game {
       fogT = 0.008;
     } else if (H) {
       this.world.setAmbient('play', (lampsOut ? 2.8 : 4.0) + 0.3 * k);
-      fogT = (lampsOut ? 0.05 : 0.009) - 0.002 * k;
+      fogT = lampsOut ? Math.max(0.05, this.fogBase + 0.022) : this.fogBase * (1 - 0.18 * k);
     } else {
       // 창귀 시야: 조금 더 멀리, 푸르게
       this.world.setAmbient('ghost', 4.0 + 0.3 * k);
-      fogT = 0.009;
+      fogT = this.fogBase * (1 - 0.18 * k);
     }
     // 안개 짙기는 몇 초에 걸쳐 바뀐다(등불 끄기, 새벽 등으로 갑자기 바뀌지 않게)
     const fg = this.scene.fog;
+    this.world.setHaze(fg.density);
     fg.density += (fogT - fg.density) * (1 - Math.exp(-dt * (cl > 0.5 ? 3 : 0.8)));
     // 그믐 안개: 안개 빛을 잿빛으로(밤하늘색 대신)
     this.fogTint = lerp(this.fogTint || 0, lampsOut ? 1 : 0, 1 - Math.exp(-dt * 0.8));
